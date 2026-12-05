@@ -15,7 +15,7 @@ word2_of = $(word 2,$(subst __, ,$(1)))
 word3_of = $(word 3,$(subst __, ,$(1)))
 
 .DEFAULT_GOAL := help
-.PHONY: help mcpupdate mcpstage autostage check hostcheck
+.PHONY: help mcpupdate mcpstage autostage check hostcheck zonecheck zonebump
 
 # ── help ──────────────────────────────────────────────────────────────────────
 
@@ -49,6 +49,9 @@ help:
 	@printf "      mitigation state, packages of interest, and one line per running\n"
 	@printf "      container (nginx/http2, php-fpm, httpd/mod_http2, nodejs, java).\n"
 	@printf "      Safe to paste when asking for a review.\n\n"
+	@printf "Zone serial (DNS secondaries):\n"
+	@printf "  make zonecheck            Compare this zone with the secondaries (serial, records, DKIM key)\n"
+	@printf "  make zonebump             Raise the serial above the secondaries' and reload (contents unchanged)\n\n"
 	@printf "Check installed files against this checkout:\n"
 	@printf "  make check\n"
 	@printf "      Diffs the installed copies of the MCP app, systemd units,\n"
@@ -124,13 +127,7 @@ help:
 	    install -m 644 host/bind/named.conf.tmpl /etc/named.conf; \
 	fi; \
 	mkdir -p $$BIND_ZONE_DIR; \
-	_SERIAL=$$(date +%Y%m%d01); \
-	for _S in $$(awk '/; serial/{print $$1; exit}' $$BIND_ZONE_DIR/$(_DOMAIN).zone 2>/dev/null) \
-	          $$(dig +short +time=3 +tries=1 @ns1.dns.ne.jp SOA $(_DOMAIN) 2>/dev/null | awk '{print $$3}') \
-	          $$(dig +short +time=3 +tries=1 @ns2.dns.ne.jp SOA $(_DOMAIN) 2>/dev/null | awk '{print $$3}'); do \
-	    case $$_S in *[!0-9]*|'') continue;; esac; \
-	    [ $$_S -ge $$_SERIAL ] && _SERIAL=$$((_S + 1)); \
-	done; \
+	_SERIAL=$$(sh scripts/zone-tool.sh serial $(_DOMAIN) $$BIND_ZONE_DIR/$(_DOMAIN).zone); \
 	sed -e 's|__IP__|$(_IP)|g' \
 	    -e 's|__DOMAIN__|$(_DOMAIN)|g' \
 	    -e "s|__SERIAL__|$$_SERIAL|g" \
@@ -392,6 +389,20 @@ autostage:
 # Read-only health/security report (versions, settings and counts only).
 hostcheck:
 	@bash scripts/host-check.sh
+
+# ── zone serial ───────────────────────────────────────────────────────────────
+# A secondary transfers the zone only when its serial goes up. zonecheck
+# compares this host's zone with the secondaries'; zonebump raises the serial
+# (above the secondaries' too) and reloads, without changing the contents.
+ZONE_FILE = $(firstword $(wildcard /var/named/$(DOMAIN).zone /etc/bind/zones/$(DOMAIN).zone))
+
+zonecheck:
+	@test -n "$(ZONE_FILE)" || { echo "Error: no zone file for '$(DOMAIN)'"; exit 1; }
+	@sh scripts/zone-tool.sh check $(DOMAIN) $(ZONE_FILE)
+
+zonebump:
+	@test -n "$(ZONE_FILE)" || { echo "Error: no zone file for '$(DOMAIN)'"; exit 1; }
+	sh scripts/zone-tool.sh bump $(DOMAIN) $(ZONE_FILE)
 
 check:
 	@sh scripts/check-installed.sh

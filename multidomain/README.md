@@ -164,9 +164,16 @@ the domain to `/etc/vps-mcp/domains` so the proxies start routing it.
 
 ```sh
 make domains             # registered domains and zone serials
+make zonecheck           # every zone vs. its secondaries (serial, records, DKIM key)
+make example.org.zonebump     # raise the serial above the secondaries' and reload
 make example.org.undns        # remove the zone (refused while containers use it;
                          #   the DKIM key is kept for re-registration)
 ```
+
+The secondaries transfer a zone only when its serial goes up; `make <domain>.dnsdone`
+picks a serial above both the live zone's and the secondaries'. If `zonecheck`
+reports `DIFFER` (same serial, different contents), run `make <domain>.zonebump`.
+Secondaries that ignore NOTIFY pick a change up at their next refresh (up to an hour).
 
 > **DNS delegation**: at each domain's registrar, point the NS records to this
 > server and register the zone with the secondary DNS (`ns1/ns2.dns.ne.jp`,

@@ -41,7 +41,7 @@ masked = $(if $(RAW),$(1),{ rc=$$( { { $(1) 2>&1; echo $$? >&3; } | sh scripts/m
 # targets (sub-makes inherit it through the environment).
 export VPS_MCP_GOAL ?= $(MAKECMDGOALS)
 
-.PHONY: help image install-binaries install-services list domains mcpupdate check checkall updatehost updateall mcpstage autostage status hostcheck
+.PHONY: help image install-binaries install-services list domains mcpupdate check checkall updatehost updateall mcpstage autostage status hostcheck zonecheck
 
 # ── help ──────────────────────────────────────────────────────────────────────
 
@@ -61,7 +61,10 @@ help:
 	@printf "  make example.org.dnsdone        Register or update the zone from example.org.dns\n"
 	@printf "                                  (re-runs only when example.org.dns changed)\n"
 	@printf "  make example.org.undns          Remove the zone (no container may use it)\n"
-	@printf "  make domains                    List registered domains and zone serials\n\n"
+	@printf "  make domains                    List registered domains and zone serials\n"
+	@printf "  make zonecheck                  Compare every zone with its secondaries (serial, records, DKIM)\n"
+	@printf "  make example.org.zonecheck      The same for one domain\n"
+	@printf "  make example.org.zonebump       Raise the serial above the secondaries' and reload\n\n"
 	@printf "Rebuild components individually:\n"
 	@printf "  make image                      Build container image\n"
 	@printf "  make install-binaries           Build and install Go proxy binaries\n"
@@ -432,6 +435,21 @@ sshsec.done:
 %.undns:
 	sh scripts/zone.sh remove $*
 	rm -f $*.dnsdone
+
+# A secondary transfers a zone only when its serial goes up. zonecheck compares
+# a zone with the secondaries' (serial, main records, DKIM key); zonebump raises
+# the serial above theirs and reloads, without changing the contents.
+%.zonecheck:
+	@. /etc/vps-mcp/host.env; sh scripts/zone-tool.sh check $* "$$BIND_ZONE_DIR/$*.zone"
+
+%.zonebump:
+	. /etc/vps-mcp/host.env; sh scripts/zone-tool.sh bump $* "$$BIND_ZONE_DIR/$*.zone"
+
+zonecheck:
+	@test -s /etc/vps-mcp/domains || { echo "No domains registered."; exit 0; }; \
+	. /etc/vps-mcp/host.env; rc=0; \
+	while read -r d; do sh scripts/zone-tool.sh check "$$d" "$$BIND_ZONE_DIR/$$d.zone" || rc=1; done < /etc/vps-mcp/domains; \
+	exit $$rc
 
 domains:
 	@test -s /etc/vps-mcp/domains || { echo "No domains registered."; exit 0; }; \

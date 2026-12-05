@@ -101,6 +101,13 @@ After setup, the domain and IP are read from `/etc/vps-mcp/host.env` automatical
 
 > **DNS delegation**: point your registrar's NS records for `example.com` to this server's IP before running setup, or update them afterwards.
 
+> **Zone serial**: the secondaries transfer the zone only when its serial goes up.
+> `make zonecheck` compares this host's zone with theirs (serial, main records,
+> served DKIM key vs. opendkim's); if it reports `DIFFER` (same serial, different
+> contents), run `make zonebump`, which raises the serial above the secondaries'
+> and reloads without changing the contents. Secondaries that ignore NOTIFY pick
+> it up at their next refresh (up to an hour).
+
 ## Creating a VPS container
 
 ```sh

@@ -126,10 +126,8 @@ apply)
     chmod 640 /etc/opendkim/KeyTable /etc/opendkim/SigningTable
 
     # ── build and check the zone ────────────────────────────────────────────
-    today=$(date +%Y%m%d)01
-    old=$(awk '/SOA/ { s = 1 } s && $1 ~ /^[0-9]+$/ { print $1; exit }' "$ZONE_FILE" 2>/dev/null || true)
-    serial=$today
-    [ -n "$old" ] && [ "$old" -ge "$serial" ] && serial=$((old + 1))
+    # Above the live zone's serial and the secondaries' (scripts/zone-tool.sh).
+    serial=$(sh scripts/zone-tool.sh serial "$D" "$ZONE_FILE")
 
     tmp=$(mktemp "$BIND_ZONE_DIR/.$D.zone.XXXXXX")
     trap 'rm -f "$owners" "$tmp"' EXIT

@@ -106,6 +106,14 @@ On connect, the browser is sent through GitHub login. A Bearer is issued **only*
 verified primary email matches `NOTIFY_EMAIL` (set to the owner's email during setup). A
 single notification email is sent at that moment.
 
+### DNS zone serial
+The secondaries transfer the zone only when its serial goes up.
+`make zonecheck` compares this host's zone with theirs (serial, main records,
+served DKIM key vs. opendkim's); if it reports `DIFFER` (same serial, different
+contents), run `make zonebump`, which raises the serial above the secondaries'
+and reloads without changing the contents. Secondaries that ignore NOTIFY pick
+it up at their next refresh (up to an hour).
+
 ### Updating an already-set-up host
 
 After pulling a newer version of this repo onto the host:
