@@ -124,9 +124,16 @@ help:
 	    install -m 644 host/bind/named.conf.tmpl /etc/named.conf; \
 	fi; \
 	mkdir -p $$BIND_ZONE_DIR; \
+	_SERIAL=$$(date +%Y%m%d01); \
+	for _S in $$(awk '/; serial/{print $$1; exit}' $$BIND_ZONE_DIR/$(_DOMAIN).zone 2>/dev/null) \
+	          $$(dig +short +time=3 +tries=1 @ns1.dns.ne.jp SOA $(_DOMAIN) 2>/dev/null | awk '{print $$3}') \
+	          $$(dig +short +time=3 +tries=1 @ns2.dns.ne.jp SOA $(_DOMAIN) 2>/dev/null | awk '{print $$3}'); do \
+	    case $$_S in *[!0-9]*|'') continue;; esac; \
+	    [ $$_S -ge $$_SERIAL ] && _SERIAL=$$((_S + 1)); \
+	done; \
 	sed -e 's|__IP__|$(_IP)|g' \
 	    -e 's|__DOMAIN__|$(_DOMAIN)|g' \
-	    -e "s|__SERIAL__|$$(date +%Y%m%d01)|g" \
+	    -e "s|__SERIAL__|$$_SERIAL|g" \
 	    host/bind/zone.tmpl > $$BIND_ZONE_DIR/$(_DOMAIN).zone; \
 	sed -e 's|__DOMAIN__|$(_DOMAIN)|g' \
 	    -e "s|__BIND_ZONE_DIR__|$$BIND_ZONE_DIR|g" \
@@ -135,7 +142,6 @@ help:
 	chmod 640  $$BIND_ZONE_DIR/$(_DOMAIN).zone $$BIND_CONF 2>/dev/null || true
 	systemctl enable --now named 2>/dev/null || systemctl enable --now bind9
 	rndc reload 2>/dev/null || true
-	rndc notify 2>/dev/null || true
 
 	# ── opendkim ────────────────────────────────────────────────────────────
 	mkdir -p /etc/opendkim/keys/$(_DOMAIN); \
@@ -144,10 +150,16 @@ help:
 	    chown -R opendkim:opendkim /etc/opendkim/keys; \
 	fi; \
 	if command -v apt-get >/dev/null 2>&1; then _ZF=/etc/bind/zones/$(_DOMAIN).zone; else _ZF=/var/named/$(_DOMAIN).zone; fi; \
+	_SUM=$$(md5sum < $$_ZF); \
 	grep -qF 'mail._domainkey' $$_ZF || cat /etc/opendkim/keys/$(_DOMAIN)/mail.txt >> $$_ZF; \
 	grep -qF 'v=spf1'          $$_ZF || printf '@   IN TXT "v=spf1 a mx ip4:$(_IP) ~all"\n'                             >> $$_ZF; \
 	grep -qF 'v=DMARC1'        $$_ZF || printf '_dmarc  IN TXT "v=DMARC1; p=none; rua=mailto:postmaster@$(_DOMAIN)"\n' >> $$_ZF; \
+	if [ "$$(md5sum < $$_ZF)" != "$$_SUM" ]; then \
+	    _S=$$(awk '/; serial/{print $$1; exit}' $$_ZF); \
+	    sed -i "s/^\([[:space:]]*\)$$_S\([[:space:]]*; serial\)/\1$$((_S + 1))\2/" $$_ZF; \
+	fi; \
 	rndc reload 2>/dev/null || true; \
+	rndc notify 2>/dev/null || true; \
 	sed 's|__DOMAIN__|$(_DOMAIN)|g' host/opendkim/opendkim.conf.tmpl > /etc/opendkim.conf; \
 	systemctl enable --now opendkim
 
