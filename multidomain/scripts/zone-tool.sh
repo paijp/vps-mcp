@@ -95,7 +95,7 @@ bump)
     rndc notify "$D" >/dev/null 2>&1 || true
     echo "$D: serial $old -> $new, reloaded and NOTIFY sent."
     for ns in $(secondaries); do
-        echo "  $ns: serial $(served_serial "$ns")"
+        s=$(served_serial "$ns"); echo "  $ns: serial ${s:-(no answer)}"
     done
     refresh=$(awk '/SOA/ { s = 1 } s && $1 ~ /^[0-9]+$/ { n++; if (n == 2) { print $1; exit } }' "$ZF")
     echo "  Secondaries that ignore NOTIFY pick it up at their next refresh (up to ${refresh:-?} s)."
