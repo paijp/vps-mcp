@@ -207,6 +207,10 @@ check_pair host/systemd/vps-mcp-reboot.timer   /etc/systemd/system/vps-mcp-reboo
 
 # ── nftables ─────────────────────────────────────────────────────────────────
 check_pair host/nftables/vps-mcp.nft.tmpl      /etc/nftables.d/vps-mcp.nft        render_nft
+if [ -f /etc/nftables.d/vps-mcp.nft ] && ! nft list table inet vps-mcp >/dev/null 2>&1; then
+    echo "MISSING  nftables table inet vps-mcp is not loaded (run: make install-services)"
+    status=1
+fi
 
 # ── opendkim ────────────────────────────────────────────────────────────────
 check_pair host/postfix/vps-mcp-mailquota.sh   /usr/local/libexec/vps-mcp-mailquota.sh

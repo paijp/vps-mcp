@@ -252,8 +252,13 @@ install-services:
 	    -e "s|__UID_PROXY80__|$$UID80|g" \
 	    -e "s|__UID_POSTFIX__|$$UID_POSTFIX|g" \
 	    host/nftables/vps-mcp.nft.tmpl > /etc/nftables.d/vps-mcp.nft
-	grep -qF 'include "/etc/nftables.d/*.nft"' /etc/nftables.conf 2>/dev/null || \
-	    printf '\ninclude "/etc/nftables.d/*.nft"\n' >> /etc/nftables.conf
+	# nftables.service loads /etc/sysconfig/nftables.conf on Rocky/RHEL and
+	# /etc/nftables.conf on Debian; the include must go in the file it loads,
+	# or the rules are gone after the first reboot.
+	NFTCONF=/etc/nftables.conf; \
+	test -f /etc/sysconfig/nftables.conf && NFTCONF=/etc/sysconfig/nftables.conf; \
+	grep -qF 'include "/etc/nftables.d/*.nft"' $$NFTCONF 2>/dev/null || \
+	    printf '\ninclude "/etc/nftables.d/*.nft"\n' >> $$NFTCONF
 	systemctl enable nftables
 	nft -f /etc/nftables.d/vps-mcp.nft
 	# Outbound mail limits per container (client IP on the relay):
