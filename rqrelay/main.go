@@ -12,9 +12,11 @@
 //	                        request. It never touches the payload.
 //	rqrelay relay   (user)  accepts the redirected connections, reads the
 //	                        original destination (SO_ORIGINAL_DST), and carries
-//	                        the stream to the peer host over TLS. Each host has
-//	                        its own Ed25519 key; peers are pinned by public key
-//	                        and source IP, not by a CA.
+//	                        the stream to the peer host's nginx on 443 (TLS,
+//	                        then an HTTP Upgrade to the relay there). Each host
+//	                        has its own Ed25519 key; peers are pinned by public
+//	                        key and source IP, not by a CA. nginx passes the
+//	                        client certificate and address in headers.
 //
 // Standard library only.
 package main
@@ -36,6 +38,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   rqrelay keygen <keyfile>         create an Ed25519 key, print the public key
   rqrelay pubkey <keyfile>         print the public key
+  rqrelay cert <keyfile>           print a certificate for the key (for nginx)
   rqrelay helper [flags]           root side (pods, namespaces, sockets)
   rqrelay relay  [flags]           user side (TLS transport between hosts)`)
 	os.Exit(2)
@@ -49,6 +52,8 @@ func main() {
 	switch os.Args[1] {
 	case "keygen":
 		err = cmdKeygen(os.Args[2:])
+	case "cert":
+		err = cmdCert(os.Args[2:])
 	case "pubkey":
 		err = cmdPubkey(os.Args[2:])
 	case "helper":

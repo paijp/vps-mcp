@@ -18,6 +18,8 @@ import (
 	"log"
 	"math/big"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -87,12 +89,16 @@ func pubString(p ed25519.PublicKey) string {
 // ---- peers ----
 
 // peers maps an IP address to the public key allowed for it. The file has
-// one "IP PUBKEY" per line; # starts a comment. It is reread when it changes.
+// one "IP PUBKEY [SNI]" per line; # starts a comment. SNI is the name to send
+// when connecting to that host's 443 (default "rqrelay"). The file is reread
+// when it changes.
+type peer struct{ key, sni string }
+
 type peers struct {
 	path  string
 	mu    sync.RWMutex
 	mtime time.Time
-	byIP  map[string]string
+	byIP  map[string]peer
 }
 
 func (p *peers) reload() {
@@ -112,7 +118,7 @@ func (p *peers) reload() {
 		log.Printf("relay: peers: %v", err)
 		return
 	}
-	m := map[string]string{}
+	m := map[string]peer{}
 	for n, line := range strings.Split(string(data), "\n") {
 		if i := strings.IndexByte(line, '#'); i >= 0 {
 			line = line[:i]
@@ -122,11 +128,15 @@ func (p *peers) reload() {
 			continue
 		}
 		ip := net.ParseIP(f[0])
-		if len(f) != 2 || ip == nil || len(f[1]) != 43 {
+		if len(f) < 2 || len(f) > 3 || ip == nil || len(f[1]) != 43 {
 			log.Printf("relay: peers line %d ignored", n+1)
 			continue
 		}
-		m[ip.String()] = f[1]
+		p := peer{key: f[1], sni: "rqrelay"}
+		if len(f) == 3 {
+			p.sni = f[2]
+		}
+		m[ip.String()] = p
 	}
 	p.mu.Lock()
 	p.byIP, p.mtime = m, st.ModTime()
@@ -134,7 +144,7 @@ func (p *peers) reload() {
 	log.Printf("relay: peers: %d entries", len(m))
 }
 
-func (p *peers) key(ip string) string {
+func (p *peers) get(ip string) peer {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.byIP[ip]
@@ -160,8 +170,8 @@ func runRelay(args []string) error {
 	keyPath := fs.String("key", "/etc/rqrelay/node.key", "Ed25519 private key")
 	peersPath := fs.String("peers", "/etc/rqrelay/peers", "IP and public key of each peer host")
 	helperSock := fs.String("helper", "/run/rqrelay/helper.sock", "helper socket")
-	listen := fs.String("listen", ":14443", "TLS listen address for peers")
-	peerPort := fs.Int("peer-port", 14443, "TLS port of the peers")
+	listen := fs.String("listen", "127.0.0.1:14080", "plain HTTP address that nginx proxies to (never expose it)")
+	peerPort := fs.Int("peer-port", 443, "TLS port of the peers (their nginx)")
 	self := fs.String("self", "", "this host's public IP (what the pods advertise)")
 	fs.Parse(args)
 	if net.ParseIP(*self) == nil {
@@ -186,18 +196,9 @@ func runRelay(args []string) error {
 	}()
 	go r.watch()
 
-	l, err := net.Listen("tcp", *listen)
-	if err != nil {
-		return err
-	}
-	log.Printf("relay: %s listening on %s", pubString(k.Public().(ed25519.PublicKey)), *listen)
-	for {
-		c, err := l.Accept()
-		if err != nil {
-			return err
-		}
-		go r.inbound(c)
-	}
+	log.Printf("relay: %s listening on %s (behind nginx)", pubString(k.Public().(ed25519.PublicKey)), *listen)
+	srv := &http.Server{Addr: *listen, Handler: http.HandlerFunc(r.inbound), ReadHeaderTimeout: 10 * time.Second}
+	return srv.ListenAndServe()
 }
 
 // selfCert makes a throwaway certificate for the key. Nobody checks its
@@ -389,7 +390,8 @@ func (r *relay) outbound(cluster string, c *net.TCPConn) {
 }
 
 func (r *relay) dialPeer(cluster, ip string) (net.Conn, error) {
-	want := r.peers.key(ip)
+	pe := r.peers.get(ip)
+	want := pe.key
 	if want == "" {
 		return nil, errors.New("not in peers")
 	}
@@ -398,7 +400,7 @@ func (r *relay) dialPeer(cluster, ip string) (net.Conn, error) {
 		Certificates:          []tls.Certificate{r.cert},
 		InsecureSkipVerify:    true, // replaced by the pinned key check
 		VerifyPeerCertificate: pinned(want),
-		ServerName:            "rqrelay",
+		ServerName:            pe.sni,
 	}
 	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 15 * time.Second}, Config: cfg}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -407,11 +409,22 @@ func (r *relay) dialPeer(cluster, ip string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := fmt.Fprintf(c, "RQ1 %s\n", cluster); err != nil {
+	// Ask the peer's nginx to hand the connection to its relay.
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	fmt.Fprintf(c, "GET %s%s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n",
+		upgradePath, cluster, pe.sni, upgradeProto)
+	br := bufio.NewReader(c)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
 		c.Close()
 		return nil, err
 	}
-	return c, nil
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		c.Close()
+		return nil, fmt.Errorf("peer answered %s", resp.Status)
+	}
+	c.SetDeadline(time.Time{})
+	return &bufConn{c, br}, nil
 }
 
 // dialLocal asks the helper for a connection to rqlite in the local pod.
@@ -435,44 +448,89 @@ func (r *relay) dialLocal(cluster string) (net.Conn, error) {
 	return net.FileConn(f)
 }
 
-func (r *relay) inbound(raw net.Conn) {
-	defer raw.Close()
-	host, _, _ := net.SplitHostPort(raw.RemoteAddr().String())
-	host = net.ParseIP(host).String()
-	cfg := &tls.Config{
-		MinVersion:            tls.VersionTLS13,
-		Certificates:          []tls.Certificate{r.cert},
-		ClientAuth:            tls.RequireAnyClientCert,
-		VerifyPeerCertificate: pinned(r.peers.key(host)), // key must match the source IP
-	}
-	c := tls.Server(raw, cfg)
-	c.SetDeadline(time.Now().Add(10 * time.Second))
-	if err := c.Handshake(); err != nil {
-		log.Printf("relay: from %s: %v", host, err)
+const (
+	upgradePath  = "/rqrelay/"
+	upgradeProto = "rqrelay"
+)
+
+// inbound handles a connection from a peer, as handed over by the local
+// nginx. nginx has done the TLS handshake; it passes the client certificate
+// and the client address in headers, which is why this listener must be
+// reachable from nginx only.
+func (r *relay) inbound(w http.ResponseWriter, req *http.Request) {
+	host := net.ParseIP(req.Header.Get("X-Rqrelay-Addr"))
+	cluster := strings.TrimPrefix(req.URL.Path, upgradePath)
+	if host == nil || !strings.HasPrefix(req.URL.Path, upgradePath) || !clusterName.MatchString(cluster) ||
+		!strings.EqualFold(req.Header.Get("Upgrade"), upgradeProto) {
+		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	br := bufio.NewReader(c)
-	line, err := br.ReadString('\n')
+	want := r.peers.get(host.String()).key
+	got, err := certKey(req.Header.Get("X-Rqrelay-Cert"))
+	if err != nil || want == "" || got != want {
+		log.Printf("relay: from %s: refused (%v)", host, err)
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	up, err := r.dialLocal(cluster)
 	if err != nil {
-		return
-	}
-	f := strings.Fields(line)
-	if len(f) != 2 || f[0] != "RQ1" || !clusterName.MatchString(f[1]) {
-		log.Printf("relay: from %s: bad header", host)
-		return
-	}
-	c.SetDeadline(time.Time{})
-	if tc, ok := raw.(*net.TCPConn); ok {
-		tc.SetKeepAlive(true)
-		tc.SetKeepAlivePeriod(15 * time.Second)
-	}
-	up, err := r.dialLocal(f[1])
-	if err != nil {
-		log.Printf("relay: from %s: %s: %v", host, f[1], err)
+		log.Printf("relay: from %s: %s: %v", host, cluster, err)
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	defer up.Close()
-	pipe(&bufConn{c, br}, up)
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		return
+	}
+	c, brw, err := hj.Hijack()
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	fmt.Fprintf(brw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", upgradeProto)
+	if err := brw.Flush(); err != nil {
+		return
+	}
+	pipe(&bufConn{c, brw.Reader}, up)
+}
+
+// certKey returns the Ed25519 public key of a URL-escaped PEM certificate
+// ($ssl_client_escaped_cert in nginx).
+func certKey(escaped string) (string, error) {
+	p, err := url.QueryUnescape(escaped)
+	if err != nil {
+		return "", err
+	}
+	b, _ := pem.Decode([]byte(p))
+	if b == nil {
+		return "", errors.New("no client certificate")
+	}
+	c, err := x509.ParseCertificate(b.Bytes)
+	if err != nil {
+		return "", err
+	}
+	pk, ok := c.PublicKey.(ed25519.PublicKey)
+	if !ok {
+		return "", errors.New("client key is not Ed25519")
+	}
+	return pubString(pk), nil
+}
+
+// cmdCert prints a certificate for the key, for nginx's ssl_certificate.
+func cmdCert(args []string) error {
+	if len(args) != 1 {
+		usage()
+	}
+	k, err := loadKey(args[0])
+	if err != nil {
+		return err
+	}
+	c, err := selfCert(k)
+	if err != nil {
+		return err
+	}
+	return pem.Encode(os.Stdout, &pem.Block{Type: "CERTIFICATE", Bytes: c.Certificate[0]})
 }
 
 type bufConn struct {
