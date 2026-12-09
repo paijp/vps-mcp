@@ -134,7 +134,7 @@ func (h *helper) scan() {
 
 // listPods returns cluster name -> pid of the pod's infra container.
 func listPods() (map[string]int, error) {
-	out, err := exec.Command("podman", "pod", "ps", "-q", "--filter", "label=rqcluster", "--filter", "status=running").Output()
+	out, err := exec.Command("podman", "pod", "ps", "-q", "--filter", "label=rqcluster").Output()
 	if err != nil {
 		return nil, err
 	}
