@@ -386,7 +386,11 @@ func (r *relay) outbound(cluster string, c *net.TCPConn) {
 		return
 	}
 	defer up.Close()
-	pipe(c, up)
+	t := time.Now()
+	out, in := pipe(c, up)
+	if debug {
+		log.Printf("relay: %s: -> %s: closed after %v, sent %d, received %d", cluster, ip, time.Since(t).Round(time.Millisecond), out, in)
+	}
 }
 
 func (r *relay) dialPeer(cluster, ip string) (net.Conn, error) {
@@ -492,7 +496,11 @@ func (r *relay) inbound(w http.ResponseWriter, req *http.Request) {
 	if err := brw.Flush(); err != nil {
 		return
 	}
-	pipe(&bufConn{c, brw.Reader}, up)
+	t := time.Now()
+	in, out := pipe(&bufConn{c, brw.Reader}, up)
+	if debug {
+		log.Printf("relay: from %s: %s: closed after %v, received %d, sent %d", host, cluster, time.Since(t).Round(time.Millisecond), in, out)
+	}
 }
 
 // certKey returns the Ed25519 public key of a URL-escaped PEM certificate
@@ -541,18 +549,23 @@ type bufConn struct {
 func (b *bufConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 
 // pipe copies both ways until both directions finish, passing half-closes on.
-func pipe(a, b net.Conn) {
+// It returns the bytes copied a->b and b->a.
+func pipe(a, b net.Conn) (int64, int64) {
 	var wg sync.WaitGroup
-	cp := func(dst, src net.Conn) {
+	var ab, ba int64
+	cp := func(dst, src net.Conn, n *int64) {
 		defer wg.Done()
-		io.Copy(dst, src)
+		*n, _ = io.Copy(dst, src)
 		closeWrite(dst)
 	}
 	wg.Add(2)
-	go cp(a, b)
-	go cp(b, a)
+	go cp(b, a, &ab)
+	go cp(a, b, &ba)
 	wg.Wait()
+	return ab, ba
 }
+
+var debug = os.Getenv("RQRELAY_DEBUG") != ""
 
 func closeWrite(c net.Conn) {
 	switch x := c.(type) {
