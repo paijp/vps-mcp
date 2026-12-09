@@ -247,8 +247,10 @@ func preparePod(pid int) (*os.File, error) {
 		}
 		return nil
 	}
-	// Without a route the connect fails before netfilter sees it.
-	if err := run("ip", "route", "replace", "default", "dev", "lo"); err != nil {
+	// Without a route the connect fails before netfilter sees it. The
+	// source must be given: otherwise connections leave from 0.0.0.0, the
+	// handshake completes but data segments are lost.
+	if err := run("ip", "route", "replace", "default", "dev", "lo", "src", "127.0.0.1"); err != nil {
 		return nil, err
 	}
 	rules := fmt.Sprintf(`table ip rqrelay
