@@ -1,0 +1,56 @@
+#!/usr/bin/python3
+# rqzone-export: write BIND zone files from the system cluster (test version).
+# Every INTERVAL seconds: read the zones from rqlite (weak read: needs a leader),
+# render, and when the text changed, check it, replace the file atomically and
+# reload that zone. When the cluster cannot answer, the old file stays served.
+import json, os, subprocess, sys, time
+INTERVAL = int(os.environ.get("INTERVAL", "20"))
+DIR = "/var/named"
+
+def log(*a): print(time.strftime("%F %T"), *a, flush=True)
+
+def query(stmts):
+    out = subprocess.run(["/usr/local/sbin/rqsys", "query", json.dumps(stmts)],
+                         capture_output=True, text=True, timeout=10)
+    if out.returncode: raise RuntimeError(out.stderr.strip() or "rqsys failed")
+    res = json.loads(out.stdout)["results"]
+    for r in res:
+        if "error" in r: raise RuntimeError(r["error"])
+    return [[dict(zip(r.get("columns", []), v)) for v in r.get("values", [])] for r in res]
+
+def render(z, rrs):
+    lines = [f"; generated from the system cluster -- do not edit",
+             f"$ORIGIN {z['name']}.", f"$TTL {z['ttl']}",
+             f"@ IN SOA {z['mname']} {z['rname']} ( {z['serial']} {z['refresh']} {z['retry']} {z['expire']} {z['minimum']} )"]
+    for r in rrs:
+        ttl = "" if r["ttl"] is None else str(r["ttl"])
+        lines.append(f"{r['name']}\t{ttl}\tIN\t{r['type']}\t{r['data']}")
+    return "\n".join(lines) + "\n"
+
+def once():
+    zones, rrs = query(["SELECT * FROM zone ORDER BY name",
+                        "SELECT zone, name, type, ttl, data FROM rr ORDER BY zone, name, type, data"])
+    for z in zones:
+        text = render(z, [r for r in rrs if r["zone"] == z["name"]])
+        path = f"{DIR}/{z['name']}.zone"
+        try:
+            if open(path).read() == text: continue
+        except FileNotFoundError:
+            pass
+        tmp = path + ".new"
+        with open(tmp, "w") as f: f.write(text)
+        os.chmod(tmp, 0o640); os.chown(tmp, 0, __import__("grp").getgrnam("named").gr_gid)
+        chk = subprocess.run(["named-checkzone", "-q", z["name"], tmp])
+        if chk.returncode:
+            log(f"{z['name']}: named-checkzone failed, keeping the old file"); os.unlink(tmp); continue
+        os.rename(tmp, path)
+        r = subprocess.run(["rndc", "reload", z["name"]], capture_output=True, text=True)
+        if r.returncode:   # zone not loaded yet (first file): make named read its config again
+            r = subprocess.run(["rndc", "reconfig"], capture_output=True, text=True)
+        log(f"{z['name']}: serial {z['serial']} written, rndc: {(r.stdout + r.stderr).strip()}")
+
+while True:
+    try: once()
+    except Exception as e: log("skip:", e)
+    if "--once" in sys.argv: break
+    time.sleep(INTERVAL)
