@@ -16,7 +16,7 @@ if command -v dnf >/dev/null 2>&1; then DNF=1; else DNF=; fi
 pkgs() {
   for p in "$@"; do
     if [ -n "$DNF" ]; then rpm -q "$p" 2>/dev/null | grep -v 'not installed'
-    else dpkg-query -W -f='${Package}-${Version}\n' "$p" 2>/dev/null; fi
+    else dpkg-query -W -f='${db:Status-Abbrev} ${Package}-${Version}\n' "$p" 2>/dev/null | awk '/^ii/{print $2}'; fi
   done
 }
 http2_count() { nginx -T 2>/dev/null | grep -cE '^[^#]*(http2[[:space:]]+on|listen[^;]*http2)' || true; }
