@@ -56,6 +56,6 @@ mailtest:
 	$(LIB)/notify test
 
 uninstall: disable
-	rm -f $(UNIT) $(DOWN) $(CONF) /run/uar-guard.lastmail
+	rm -f $(UNIT) $(DOWN) $(CONF) /run/uar-guard.lastmail /run/uar-guard.lastmail.down
 	rm -rf $(LIB)
 	systemctl daemon-reload

@@ -11,17 +11,26 @@ MAILTO=$(sed -n 's/^MAILTO=//p' "$CONF" 2>/dev/null)
 [ -n "$MAILTO" ] && [ -x /usr/sbin/sendmail ] || exit 0
 HOST=$(hostname -f 2>/dev/null || hostname)
 
+# once <stampfile> <seconds>: true at most once per <seconds>
+once() {
+	now=$(date +%s)
+	last=$(cat "$1" 2>/dev/null || echo 0)
+	[ $((now - last)) -ge "$2" ] || return 1
+	echo "$now" > "$1"
+}
+
 case "$1" in
 hit)
-	now=$(date +%s)
-	last=$(cat "$STAMP" 2>/dev/null || echo 0)
-	[ $((now - last)) -ge 600 ] || exit 0
-	echo "$now" > "$STAMP"
+	once "$STAMP" 600 || exit 0
 	sleep 2	# let bpftrace's log line reach the journal
 	subj="uar-guard HIT on $HOST"
-	body=$(journalctl -u uar-guard -o short-iso -n 50 --no-pager | grep 'UAR-GUARD' | tail -20)
+	body="$(journalctl -u uar-guard -o short-iso --since -15min --no-pager | grep 'UAR-GUARD \(seen\|killed\)' | tail -20)
+
+Further hits in the next 10 minutes are logged but not mailed."
 	;;
 down)
+	# systemd runs this on every failed start; mail once an hour
+	once "$STAMP.down" 3600 || exit 0
 	subj="uar-guard is NOT running on $HOST"
 	body=$(journalctl -u uar-guard -o short-iso -n 20 --no-pager)
 	;;
