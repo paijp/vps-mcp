@@ -291,7 +291,7 @@ install-services:
 	#   - vps-mcp-mailquota policy: 200 messages per day (excess gets 5xx).
 	# Idempotent, so re-running install-services applies it to existing hosts.
 	useradd -r -s /sbin/nologin vpsmailq 2>/dev/null || true
-	install -m 755 host/postfix/vps-mcp-mailquota.sh /usr/local/libexec/vps-mcp-mailquota.sh
+	install -D -m 755 host/postfix/vps-mcp-mailquota.sh /usr/local/libexec/vps-mcp-mailquota.sh
 	install -d -m 700 -o vpsmailq -g vpsmailq /var/lib/vps-mcp-mailquota
 	postconf -M "vps-mcp-mailquota/unix=vps-mcp-mailquota unix - n n - 0 spawn user=vpsmailq argv=/usr/local/libexec/vps-mcp-mailquota.sh"
 	postconf -e "vps-mcp-mailquota_time_limit = 3600s"
