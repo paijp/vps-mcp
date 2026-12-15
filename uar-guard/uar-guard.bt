@@ -19,6 +19,9 @@
 // CVE-2026-143204: a TCP socket that was disconnected (connect(AF_UNSPEC))
 // and is then turned into a listener.
 kprobe:tcp_disconnect { @dis[arg0] = 1; }
+// A new socket may reuse a freed one's address: clear any stale mark there.
+// (Freeing alone is not a reliable hook; RCU-freed TCP sockets can skip it.)
+kretprobe:sk_alloc    { if (delete(@dis, retval)) {} }
 kprobe:__sk_destruct  { if (delete(@dis, arg0)) {} }
 
 kprobe:inet_listen

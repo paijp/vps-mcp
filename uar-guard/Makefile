@@ -46,7 +46,7 @@ disable:
 status:
 	@printf "mode:   %s\n" "$$(grep -q '^UAR_MODE=1' $(CONF) 2>/dev/null && echo kill || echo watch)"
 	@printf "active: %s\n" "$$(systemctl is-active uar-guard.service 2>/dev/null)"
-	@printf "probes: %s (expect 5)\n" "$$(journalctl -u uar-guard -b -o cat 2>/dev/null | grep -o 'Attached [0-9]* probes' | tail -1)"
+	@printf "probes: %s (expect 6)\n" "$$(journalctl -u uar-guard -b -o cat 2>/dev/null | grep -o 'Attached [0-9]* probes' | tail -1)"
 	@printf "mailto: %s\n" "$$(sed -n 's/^MAILTO=//p' $(CONF) 2>/dev/null | grep . || echo '(none)')"
 	@printf "hits:   %s\n" "$$(journalctl -u uar-guard -q -o cat 2>/dev/null | grep -c 'UAR-GUARD \(seen\|killed\)')"
 

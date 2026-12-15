@@ -38,4 +38,4 @@ to the journal (`journalctl -u uar-guard`) as `UAR-GUARD seen|killed ...`.
   stop it.
 - Tested on Rocky Linux 10.3 (kernel 6.12.0-264.24.1.el10_3) with bpftrace 0.26.
   Other kernels may name or inline the probed functions differently; check that
-  the service logs `Attached 5 probes`.
+  the service logs `Attached 6 probes`.
