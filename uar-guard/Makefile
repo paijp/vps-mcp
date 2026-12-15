@@ -7,7 +7,7 @@ DOWN := /etc/systemd/system/uar-guard-down.service
 CONF := /etc/uar-guard.conf
 
 .DEFAULT_GOAL := help
-.PHONY: help install watch enable disable status log mailtest uninstall
+.PHONY: help install watch enable disable status log mailtest test uninstall
 
 help:
 	@printf "uar-guard — stopgap for Use-After-Rebirth until a fixed kernel ships\n\n"
@@ -17,6 +17,7 @@ help:
 	@printf "  make status     Show the mode, whether it is running, probes and hits\n"
 	@printf "  make log        Show hits from the journal\n"
 	@printf "  make mailtest   Send a test mail to MAILTO\n"
+	@printf "  make test       Trigger each pattern harmlessly as user nobody and check the result\n"
 	@printf "  make uninstall  disable + remove installed files\n\n"
 	@printf "Add MAILTO=you@example.com to watch/enable (once; it is kept) to get mail\n"
 	@printf "on a hit (at most every 10 min) and when the guard cannot run.\n"
@@ -54,6 +55,18 @@ log:
 
 mailtest:
 	$(LIB)/notify test
+
+# Run each pattern as the unprivileged user "nobody" and check that the guard
+# saw it (watch) or killed it (enable). A hit mail follows if MAILTO is set.
+test:
+	@cp selftest.py /tmp/uar-guard-selftest.py && chmod 644 /tmp/uar-guard-selftest.py
+	@for c in 143204 143466; do \
+	  setpriv --reuid=nobody --regid=nobody --clear-groups python3 /tmp/uar-guard-selftest.py $$c; rc=$$?; \
+	  sleep 1; \
+	  log=$$(journalctl -u uar-guard --since -10s -o cat | grep "CVE-2026-$$c" | tail -1); \
+	  printf "CVE-2026-%s  exit=%s  %s\n" $$c $$rc "$${log:-NOT DETECTED}"; \
+	done; rm -f /tmp/uar-guard-selftest.py
+	@echo "(watch: exit=0 and 'seen'; enable: exit=137 and 'killed')"
 
 uninstall: disable
 	rm -f $(UNIT) $(DOWN) $(CONF) /run/uar-guard.lastmail /run/uar-guard.lastmail.down
