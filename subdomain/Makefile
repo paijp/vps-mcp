@@ -166,7 +166,9 @@ help:
 	rndc reload 2>/dev/null || true; \
 	rndc notify 2>/dev/null || true; \
 	sed 's|__DOMAIN__|$(_DOMAIN)|g' host/opendkim/opendkim.conf.tmpl > /etc/opendkim.conf; \
-	systemctl enable --now opendkim; \
+	# restart, not just enable --now: apt starts the daemon at install time
+	# with the distro config, and enable --now leaves that process running.
+	systemctl enable opendkim; systemctl restart opendkim; \
 	postconf -e "inet_interfaces = all"; \
 	postconf -e "inet_protocols = ipv4"; \
 	postconf -e "myhostname = $(_DOMAIN)"; \
@@ -177,7 +179,8 @@ help:
 	postconf -e "non_smtpd_milters = inet:127.0.0.1:8891"; \
 	postconf -e "milter_protocol = 6"; \
 	postconf -e "milter_default_action = accept"; \
-	systemctl enable --now postfix
+	systemctl enable postfix
+	systemctl restart postfix
 	# firewalld (enabled by default on Rocky) keeps its own nftables table, which
 	# can drop traffic vps-mcp.nft allows and rebuilds rules on start/reload,
 	# wiping the vps-mcp and podman rules. vps-mcp.nft is the only firewall here.
