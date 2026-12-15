@@ -28,7 +28,7 @@ kprobe:inet_listen
 		if ($1 == 1) { signal("KILL"); }
 		printf("UAR-GUARD %s CVE-2026-143204 at=%s pid=%d uid=%d comm=%s\n",
 		       $1 == 1 ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
-		system("/usr/local/lib/uar-guard/notify hit %d %d &", pid, uid);
+		system("/usr/local/lib/uar-guard/notify hit %d %d >/dev/null 2>&1 &", pid, uid);
 	}
 }
 
@@ -38,7 +38,7 @@ kprobe:do_ipv6_setsockopt /arg1 == 41 && arg2 == 1/
 	if ($1 == 1) { signal("KILL"); }
 	printf("UAR-GUARD %s CVE-2026-143466 at=%s pid=%d uid=%d comm=%s\n",
 	       $1 == 1 ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
-	system("/usr/local/lib/uar-guard/notify hit %d %d &", pid, uid);
+	system("/usr/local/lib/uar-guard/notify hit %d %d >/dev/null 2>&1 &", pid, uid);
 }
 
 BEGIN { printf("UAR-GUARD started mode=%s\n", $1 == 1 ? "kill" : "watch"); }

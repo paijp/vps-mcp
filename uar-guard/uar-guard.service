@@ -10,7 +10,7 @@ OnFailure=uar-guard-down.service
 [Service]
 Environment=UAR_MODE=0
 EnvironmentFile=-/etc/uar-guard.conf
-ExecStart=/usr/bin/bpftrace --unsafe /usr/local/lib/uar-guard/uar-guard.bt ${UAR_MODE}
+ExecStart=/usr/bin/bpftrace -B line --unsafe /usr/local/lib/uar-guard/uar-guard.bt ${UAR_MODE}
 Restart=always
 RestartSec=5
 
