@@ -9,6 +9,9 @@ KeyFile         /etc/opendkim/keys/__DOMAIN__/mail.private
 Selector        mail
 Socket          inet:8891@127.0.0.1
 UserID          opendkim
+# Debian's opendkim.service (Type=forking) waits for this PIDFile; Rocky passes
+# the same path with -P, so setting it here is harmless there.
+PidFile         /run/opendkim/opendkim.pid
 
 # Sign mail relayed from the container subnet, not just localhost.
 # Without this, container mail is treated as "external" and left unsigned
