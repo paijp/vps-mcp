@@ -123,7 +123,7 @@ help:
 	if command -v apt-get >/dev/null 2>&1; then \
 	    apt-get update; \
 	    apt-get upgrade -y; \
-	    apt-get install -y bind9 podman golang-go postfix opendkim opendkim-tools unattended-upgrades chrony; \
+	    apt-get install -y bind9 podman golang-go postfix opendkim opendkim-tools unattended-upgrades chrony curl bind9-dnsutils; \
 	    BIND_ZONE_DIR=/etc/bind/zones; \
 	    BIND_CONF=/etc/bind/named.conf.local; \
 	elif command -v dnf >/dev/null 2>&1; then \
