@@ -1,6 +1,11 @@
 [Unit]
 Description=Use-After-Rebirth guard (CVE-2026-143204/143466 stopgap)
 After=network.target
+# A kernel that renames or inlines a probed function makes bpftrace fail at
+# start: after 3 tries in 2 minutes give up and mail (uar-guard-down).
+StartLimitIntervalSec=120
+StartLimitBurst=3
+OnFailure=uar-guard-down.service
 
 [Service]
 Environment=UAR_MODE=0

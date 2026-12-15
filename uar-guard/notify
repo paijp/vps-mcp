@@ -1,0 +1,45 @@
+#!/bin/sh
+# uar-guard notify: mail MAILTO (from /etc/uar-guard.conf) about a hit or
+# about the guard being down. Hits are mailed at most once per 10 minutes;
+# the journal keeps every one.
+#   notify hit <pid> <uid>
+#   notify down
+#   notify test
+CONF=/etc/uar-guard.conf
+STAMP=/run/uar-guard.lastmail
+MAILTO=$(sed -n 's/^MAILTO=//p' "$CONF" 2>/dev/null)
+[ -n "$MAILTO" ] && [ -x /usr/sbin/sendmail ] || exit 0
+HOST=$(hostname -f 2>/dev/null || hostname)
+
+case "$1" in
+hit)
+	now=$(date +%s)
+	last=$(cat "$STAMP" 2>/dev/null || echo 0)
+	[ $((now - last)) -ge 600 ] || exit 0
+	echo "$now" > "$STAMP"
+	sleep 2	# let bpftrace's log line reach the journal
+	subj="uar-guard HIT on $HOST"
+	body=$(journalctl -u uar-guard -o short-iso -n 50 --no-pager | grep 'UAR-GUARD' | tail -20)
+	;;
+down)
+	subj="uar-guard is NOT running on $HOST"
+	body=$(journalctl -u uar-guard -o short-iso -n 20 --no-pager)
+	;;
+test)
+	subj="uar-guard test mail from $HOST"
+	body="Mail works. $(systemctl is-active uar-guard.service)"
+	;;
+*) exit 2 ;;
+esac
+
+/usr/sbin/sendmail -f "noreply@$HOST" "$MAILTO" <<MAIL
+From: uar-guard <noreply@$HOST>
+To: $MAILTO
+Subject: $subj
+
+$subj
+
+$body
+
+Check: make -C uar-guard status / log
+MAIL
