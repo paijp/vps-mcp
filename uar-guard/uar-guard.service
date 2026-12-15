@@ -1,0 +1,13 @@
+[Unit]
+Description=Use-After-Rebirth guard (CVE-2026-143204/143466 stopgap)
+After=network.target
+
+[Service]
+Environment=UAR_MODE=0
+EnvironmentFile=-/etc/uar-guard.conf
+ExecStart=/usr/bin/bpftrace --unsafe /usr/local/lib/uar-guard/uar-guard.bt ${UAR_MODE}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

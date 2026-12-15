@@ -1,0 +1,33 @@
+// uar-guard: stopgap against "Use-After-Rebirth" (CVE-2026-143204, CVE-2026-143466)
+// until the distribution ships a fixed kernel.
+//
+// $1 = 0  watch: log the suspicious pattern only
+// $1 = 1  kill:  log it and SIGKILL the calling process
+//
+// The syscall that matches still runs; the process dies on its way back to
+// user space, before it can take the next steps an exploit needs.
+
+// CVE-2026-143204: a TCP socket that was disconnected (connect(AF_UNSPEC))
+// and is then turned into a listener.
+kprobe:tcp_disconnect { @dis[arg0] = 1; }
+kprobe:__sk_destruct  { if (delete(@dis, arg0)) {} }
+
+kprobe:inet_listen
+{
+	$sk = (uint64)((struct socket *)arg0)->sk;
+	if (@dis[$sk]) {
+		if ($1 == 1) { signal("KILL"); }
+		printf("UAR-GUARD %s CVE-2026-143204 pid=%d uid=%d comm=%s\n",
+		       $1 == 1 ? "killed" : "seen", pid, uid, comm);
+	}
+}
+
+// CVE-2026-143466: setsockopt(SOL_IPV6=41, IPV6_ADDRFORM=1).
+kprobe:do_ipv6_setsockopt /arg1 == 41 && arg2 == 1/
+{
+	if ($1 == 1) { signal("KILL"); }
+	printf("UAR-GUARD %s CVE-2026-143466 pid=%d uid=%d comm=%s\n",
+	       $1 == 1 ? "killed" : "seen", pid, uid, comm);
+}
+
+BEGIN { printf("UAR-GUARD started mode=%s\n", $1 == 1 ? "kill" : "watch"); }
