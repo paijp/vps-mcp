@@ -20,6 +20,11 @@ email_of  = $(word 2,$(subst __, ,$(1)))
 # targets (sub-makes inherit it through the environment).
 export VPS_MCP_GOAL ?= $(MAKECMDGOALS)
 
+# Distro Go packages (Debian, Rocky) ship GOTOOLCHAIN=local in go.env, so a
+# go.mod newer than the packaged Go fails to build. auto lets go fetch the
+# toolchain go.mod asks for (from proxy.golang.org) when the local one is older.
+export GOTOOLCHAIN ?= auto
+
 .PHONY: help image install-binaries install-services list mcpupdate check checkall updatehost updateall mcpstage autostage hostcheck zonecheck zonebump
 
 # ── help ──────────────────────────────────────────────────────────────────────
@@ -118,7 +123,7 @@ help:
 	if command -v apt-get >/dev/null 2>&1; then \
 	    apt-get update; \
 	    apt-get upgrade -y; \
-	    apt-get install -y bind9 podman golang-go postfix opendkim opendkim-tools unattended-upgrades; \
+	    apt-get install -y bind9 podman golang-go postfix opendkim opendkim-tools unattended-upgrades chrony; \
 	    BIND_ZONE_DIR=/etc/bind/zones; \
 	    BIND_CONF=/etc/bind/named.conf.local; \
 	elif command -v dnf >/dev/null 2>&1; then \
@@ -139,7 +144,8 @@ help:
 	sed -e 's|__DOMAIN__|$(_DOMAIN)|g' \
 	    -e "s|__BIND_ZONE_DIR__|$$BIND_ZONE_DIR|g" \
 	    host/bind/named.conf.local.tmpl > $$BIND_CONF; \
-	chgrp named $$BIND_ZONE_DIR/$(_DOMAIN).zone $$BIND_CONF 2>/dev/null || true; \
+	_BINDGRP=named; getent group named >/dev/null || _BINDGRP=bind; \
+	chgrp $$_BINDGRP $$BIND_ZONE_DIR/$(_DOMAIN).zone $$BIND_CONF; \
 	chmod 640 $$BIND_ZONE_DIR/$(_DOMAIN).zone $$BIND_CONF 2>/dev/null || true
 	systemctl enable --now named
 	rndc reload 2>/dev/null || true
@@ -271,7 +277,8 @@ install-services:
 	NFTCONF=/etc/nftables.conf; \
 	test -f /etc/sysconfig/nftables.conf && NFTCONF=/etc/sysconfig/nftables.conf; \
 	grep -qF 'include "/etc/nftables.d/*.nft"' $$NFTCONF 2>/dev/null || \
-	    printf '\ninclude "/etc/nftables.d/*.nft"\n' >> $$NFTCONF
+	    printf '\ninclude "/etc/nftables.d/*.nft"\n' >> $$NFTCONF; \
+	sed -i 's/^flush ruleset/# flush ruleset  (disabled by vps-mcp: it wipes the podman rules on restart; vps-mcp.nft replaces its own table)/' $$NFTCONF
 	systemctl enable nftables
 	nft -f /etc/nftables.d/vps-mcp.nft
 	# Outbound mail limits per container (client IP on the relay):
@@ -313,7 +320,7 @@ sshsec.done:
 	# Uses the nftables banaction (firewalld is masked on this host).
 	# The 00-vps-mcp.conf drop-in overrides the distro's 00-firewalld.conf.
 	if command -v apt-get >/dev/null 2>&1; then \
-	    apt-get install -y fail2ban; \
+	    apt-get install -y fail2ban python3-systemd; \
 	elif command -v dnf >/dev/null 2>&1; then \
 	    dnf install -y fail2ban; \
 	fi
