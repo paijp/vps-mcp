@@ -23,7 +23,7 @@ make -C uar-guard watch     # log only; check `make -C uar-guard log` for a day
 make -C uar-guard enable    # log and SIGKILL the process (host root is only logged)
 make -C uar-guard disable   # once the fixed kernel is running
 make -C uar-guard status
-make -C uar-guard test      # trigger each pattern harmlessly as user nobody
+make -C uar-guard test      # trigger each pattern harmlessly (nobody, host root, container-like root)
 ```
 
 `make watch` / `make enable` install `bpftrace` (dnf) when it is missing. Hits go
