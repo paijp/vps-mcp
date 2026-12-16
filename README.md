@@ -12,7 +12,7 @@ you want to deploy and operate:
 | **Subdomain** | [`subdomain/`](subdomain/README.md) | Multi-tenant edition: a broker plus per-tenant containers served under subdomains. |
 | **Multidomain** | [`multidomain/`](multidomain/README.md) | Multi-tenant edition for several domains on one host: one container per full hostname (`test.example.org-web`), one DNS zone per domain. Choose either this or `subdomain/` per server. |
 
-Shared host tool: [`uar-guard/`](uar-guard/README.md) — a stopgap against the Use-After-Rebirth kernel flaw (CVE-2026-143204/143466) until a fixed kernel ships.
+Use-After-Rebirth stopgap (CVE-2026-143204/143466): moved to [paijp/uar-guard](https://github.com/paijp/uar-guard); see [`uar-guard/`](uar-guard/README.md) for why the old version here was not enough.
 
 The `startupscript/` and `full/` editions are two forms of the same single-host design;
 the `full/` source is the readable reference, while the startup script is the condensed

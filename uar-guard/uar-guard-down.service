@@ -1,6 +1,0 @@
-[Unit]
-Description=Mail that uar-guard stopped
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/lib/uar-guard/notify down

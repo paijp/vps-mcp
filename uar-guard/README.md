@@ -1,41 +1,43 @@
-# uar-guard
+# uar-guard (moved)
 
-A stopgap against **Use-After-Rebirth** (CVE-2026-143204, CVE-2026-143466), the
-Linux kernel TCP/IPv6 use-after-free that lets any local process become root,
-without user namespaces. Use it only until your distribution ships a fixed
-kernel, then run `make disable`.
+The Use-After-Rebirth stopgap (CVE-2026-143204, CVE-2026-143466) now lives
+in its own repository, rewritten as a BPF LSM program:
 
-It is a bpftrace script run as a systemd service. It does not change the kernel.
+**https://github.com/paijp/uar-guard**
 
-| CVE | Pattern watched |
-|---|---|
-| CVE-2026-143204 | `connect()`+`connect(AF_UNSPEC)`+`listen()`, and `listen()`+`shutdown()`+`connect()`: a TCP socket reused across listener and connected roles |
-| CVE-2026-143466 | `setsockopt(SOL_IPV6, IPV6_ADDRFORM)` |
+## Why the version that was here is not enough
 
-Ordinary servers and clients do neither, so false hits should be rare; start in
-watch mode to confirm that on your host.
+The bpftrace version that used to be in this directory let the dangerous
+call run and then sent SIGKILL to the caller. That can be bypassed:
 
-## Use (as root on the host)
+- **A shared socket survives.** If the socket is shared with another
+  process (fork, or passed over a UNIX socket), the process that made the
+  transition is killed but the other one keeps the socket, still in the
+  dangerous state, and can carry on.
+- **The kill is late.** The kernel work of the transition is already done,
+  and other threads of the process may run on other CPUs until the signal
+  is delivered.
+
+It did stop the public exploit's sequence, but not an attacker who knows
+how the guard works. The new version refuses the call with `EPERM` before
+it runs, so the dangerous state is never created.
+
+## Moving to the new version (as root)
+
+The service name and `/etc/uar-guard.conf` (mode and `MAILTO`) are the
+same, so the new version replaces the old one in place:
 
 ```
-git pull
-make -C uar-guard watch     # log only; check `make -C uar-guard log` for a day
-make -C uar-guard enable    # log and SIGKILL the process (host root is only logged)
-make -C uar-guard disable   # once the fixed kernel is running
-make -C uar-guard status
-make -C uar-guard test      # trigger each pattern harmlessly (nobody, host root, container-like root)
+git clone https://github.com/paijp/uar-guard && cd uar-guard
+make enable
+make test        # expect: mode=block: 0 failure(s)
 ```
 
-`make watch` / `make enable` install `bpftrace` (dnf) when it is missing. Hits go
-to the journal (`journalctl -u uar-guard`) as `UAR-GUARD seen|killed ...`.
+Then remove the old script, which is no longer used:
 
-## Limits
+```
+make -C <this directory> clean-old
+```
 
-- The matching syscall itself still runs; the process is killed on its way back
-  to user space, before the later steps an exploit needs. This is a strong
-  speed bump, not a fix.
-- It protects only while the service runs. An attacker who is already root can
-  stop it.
-- Tested on Rocky Linux 10.3 (kernel 6.12.0-264.24.1.el10_3) with bpftrace 0.26.
-  Other kernels may name or inline the probed functions differently; check that
-  the service logs `Attached 7 probes`.
+To remove the old version without installing the new one, run
+`make -C <this directory> uninstall`.
