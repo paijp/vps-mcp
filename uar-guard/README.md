@@ -18,8 +18,9 @@ call run and then sent SIGKILL to the caller. That can be bypassed:
   and other threads of the process may run on other CPUs until the signal
   is delivered.
 
-It did stop the public exploit's sequence, but not an attacker who knows
-how the guard works. The new version refuses the call with `EPERM` before
+In testing it stopped the socket transitions the public exploit is reported
+to use (the exploit itself was never run against it), but it would not stop
+an attacker who knows how the guard works. The new version refuses the call with `EPERM` before
 it runs, so the dangerous state is never created.
 
 ## Moving to the new version (as root)
