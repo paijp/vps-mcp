@@ -44,4 +44,10 @@ kprobe:do_ipv6_setsockopt /arg1 == 41 && arg2 == 1/
 	system("/usr/local/lib/uar-guard/notify hit %d %d >/dev/null 2>&1 &", pid, uid);
 }
 
-BEGIN { printf("UAR-GUARD started mode=%s\n", $1 == 1 ? "kill" : "watch"); }
+// BEGIN runs once every probe is attached; the ready file lets systemd
+// report the service as started only from then on.
+BEGIN
+{
+	printf("UAR-GUARD started mode=%s\n", $1 == 1 ? "kill" : "watch");
+	system("touch /run/uar-guard.ready");
+}

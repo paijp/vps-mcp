@@ -36,8 +36,8 @@ watch enable: install
 	sed -i '/^UAR_MODE=/d' $(CONF) && echo UAR_MODE=$(if $(filter enable,$@),1,0) >> $(CONF)
 	systemctl reset-failed uar-guard.service 2>/dev/null || true
 	systemctl enable uar-guard.service
-	systemctl restart uar-guard.service
-	@sleep 5; $(MAKE) --no-print-directory status
+	systemctl restart uar-guard.service	# returns once the probes are attached
+	@$(MAKE) --no-print-directory status
 
 disable:
 	-systemctl disable --now uar-guard.service
@@ -46,7 +46,8 @@ disable:
 status:
 	@printf "mode:   %s\n" "$$(grep -q '^UAR_MODE=1' $(CONF) 2>/dev/null && echo kill || echo watch)"
 	@printf "active: %s\n" "$$(systemctl is-active uar-guard.service 2>/dev/null)"
-	@printf "probes: %s (expect 6)\n" "$$(journalctl -u uar-guard -b -o cat 2>/dev/null | grep -o 'Attached [0-9]* probes' | tail -1)"
+	@printf "ready:  %s\n" "$$(test -e /run/uar-guard.ready && echo yes || echo 'NO (probes not attached)')"
+	@printf "probes: %s (expect 6)\n" "$$(journalctl -u uar-guard _SYSTEMD_INVOCATION_ID=$$(systemctl show -p InvocationID --value uar-guard.service) -o cat 2>/dev/null | grep -o 'Attached [0-9]* probes' | tail -1)"
 	@printf "mailto: %s\n" "$$(sed -n 's/^MAILTO=//p' $(CONF) 2>/dev/null | grep . || echo '(none)')"
 	@printf "hits:   %s\n" "$$(journalctl -u uar-guard -q -o cat 2>/dev/null | grep -c 'UAR-GUARD \(seen\|killed\)')"
 
@@ -59,6 +60,7 @@ mailtest:
 # Run each pattern as the unprivileged user "nobody" and check that the guard
 # saw it (watch) or killed it (enable). A hit mail follows if MAILTO is set.
 test:
+	@test -e /run/uar-guard.ready || { echo "uar-guard is not ready (make status)"; exit 1; }
 	@cp selftest.py /tmp/uar-guard-selftest.py && chmod 644 /tmp/uar-guard-selftest.py
 	@for c in 143204 143466; do \
 	  setpriv --reuid=nobody --regid=nobody --clear-groups python3 /tmp/uar-guard-selftest.py $$c; rc=$$?; \
@@ -69,6 +71,6 @@ test:
 	@echo "(watch: exit=0 and 'seen'; enable: exit=137 and 'killed')"
 
 uninstall: disable
-	rm -f $(UNIT) $(DOWN) $(CONF) /run/uar-guard.lastmail /run/uar-guard.lastmail.down
+	rm -f $(UNIT) $(DOWN) $(CONF) /run/uar-guard.lastmail /run/uar-guard.lastmail.down /run/uar-guard.ready
 	rm -rf $(LIB)
 	systemctl daemon-reload
