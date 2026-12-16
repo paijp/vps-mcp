@@ -26,7 +26,8 @@ for who in nobody hostroot nsroot; do
 	for c in 143204 143466; do
 		sleep 1	# keep each run in its own second for --since
 		start=$(date +%s)
-		$run $c >/dev/null 2>&1; rc=$?
+		# inner sh: its "Killed" notice goes to /dev/null, not the screen
+		rc=$(sh -c "$run $c >/dev/null 2>&1; echo \$?" 2>/dev/null)
 		sleep 1
 		got=$(journalctl -u uar-guard --since "@$start" -o cat \
 		      | grep "CVE-2026-$c" | tail -1 | awk '{print $2}')
