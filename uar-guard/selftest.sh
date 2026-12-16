@@ -23,16 +23,16 @@ for who in nobody hostroot nsroot; do
 	else
 		want=seen; wantrc=0
 	fi
-	for c in 143204 143466; do
+	for c in 143204 143204b 143466; do
 		sleep 1	# keep each run in its own second for --since
 		start=$(date +%s)
 		# inner sh: its "Killed" notice goes to /dev/null, not the screen
 		rc=$(sh -c "$run $c >/dev/null 2>&1; echo \$?" 2>/dev/null)
 		sleep 1
 		got=$(journalctl -u uar-guard --since "@$start" -o cat \
-		      | grep "CVE-2026-$c" | tail -1 | awk '{print $2}')
+		      | grep "CVE-2026-${c%b}" | tail -1 | awk '{print $2}')
 		if [ "$got" = "$want" ] && [ "$rc" = "$wantrc" ]; then r=OK; else r=FAIL; fail=$((fail+1)); fi
-		printf "%-4s %-8s CVE-2026-%s  %-6s exit=%-3s (want %s, exit=%s)\n" \
+		printf "%-4s %-8s CVE-2026-%-7s %-6s exit=%-3s (want %s, exit=%s)\n" \
 		       "$r" "$who" "$c" "${got:-none}" "$rc" "$want" "$wantrc"
 	done
 done

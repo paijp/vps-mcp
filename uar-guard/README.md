@@ -9,7 +9,7 @@ It is a bpftrace script run as a systemd service. It does not change the kernel.
 
 | CVE | Pattern watched |
 |---|---|
-| CVE-2026-143204 | a TCP socket that was disconnected (`connect(AF_UNSPEC)`) and is then made a listener |
+| CVE-2026-143204 | `connect()`+`connect(AF_UNSPEC)`+`listen()`, and `listen()`+`shutdown()`+`connect()`: a TCP socket reused across listener and connected roles |
 | CVE-2026-143466 | `setsockopt(SOL_IPV6, IPV6_ADDRFORM)` |
 
 Ordinary servers and clients do neither, so false hits should be rare; start in
@@ -38,4 +38,4 @@ to the journal (`journalctl -u uar-guard`) as `UAR-GUARD seen|killed ...`.
   stop it.
 - Tested on Rocky Linux 10.3 (kernel 6.12.0-264.24.1.el10_3) with bpftrace 0.26.
   Other kernels may name or inline the probed functions differently; check that
-  the service logs `Attached 6 probes`.
+  the service logs `Attached 7 probes`.

@@ -47,7 +47,7 @@ status:
 	@printf "mode:   %s\n" "$$(grep -q '^UAR_MODE=1' $(CONF) 2>/dev/null && echo kill || echo watch)"
 	@printf "active: %s\n" "$$(systemctl is-active uar-guard.service 2>/dev/null)"
 	@printf "ready:  %s\n" "$$(test -e /run/uar-guard.ready && echo yes || echo 'NO (probes not attached)')"
-	@printf "probes: %s (expect 6)\n" "$$(journalctl -u uar-guard _SYSTEMD_INVOCATION_ID=$$(systemctl show -p InvocationID --value uar-guard.service) -o cat 2>/dev/null | grep -o 'Attached [0-9]* probes' | tail -1)"
+	@printf "probes: %s (expect 7)\n" "$$(journalctl -u uar-guard _SYSTEMD_INVOCATION_ID=$$(systemctl show -p InvocationID --value uar-guard.service) -o cat 2>/dev/null | grep -o 'Attached [0-9]* probes' | tail -1)"
 	@printf "mailto: %s\n" "$$(sed -n 's/^MAILTO=//p' $(CONF) 2>/dev/null | grep . || echo '(none)')"
 	@printf "hits:   %s\n" "$$(journalctl -u uar-guard -q -o cat 2>/dev/null | grep -c 'UAR-GUARD \(seen\|killed\)')"
 

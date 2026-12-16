@@ -22,22 +22,54 @@
 // notify gets numbers only: comm is chosen by the caller and must never
 // reach a shell.
 
-// CVE-2026-143204: a TCP socket that was disconnected (connect(AF_UNSPEC))
-// and is then turned into a listener.
-kprobe:tcp_disconnect { @dis[arg0] = 1; }
-// A new socket may reuse a freed one's address: clear any stale mark there.
-// (Freeing alone is not a reliable hook; RCU-freed TCP sockets can skip it.)
-kretprobe:sk_alloc    { if (delete(@dis, retval)) {} }
-kprobe:__sk_destruct  { if (delete(@dis, arg0)) {} }
-
 macro hostroot()
 {
 	uid == 0 && curtask->nsproxy->pid_ns_for_children->ns.inum == 4026531836
 }
 
+// CVE-2026-143204: a TCP socket reused across the listener and connected
+// roles. Both transitions in the advisory:
+//   connect() + connect(AF_UNSPEC) + listen()  -> listen on a disconnected socket
+//   listen() + shutdown() + connect()          -> connect on a disconnected listener
+// (connect(AF_UNSPEC) and shutdown() of a listener both call tcp_disconnect.)
+//   @dis  socket was disconnected
+//   @lis  socket has been a listener
+//   @ld   socket was disconnected after being a listener
+kprobe:tcp_disconnect
+{
+	@dis[arg0] = 1;
+	if (@lis[arg0]) { @ld[arg0] = 1; }
+}
+// A new socket may reuse a freed one's address: clear any stale mark there.
+// (Freeing alone is not a reliable hook; RCU-freed TCP sockets can skip it.)
+kretprobe:sk_alloc
+{
+	if (delete(@dis, retval)) {}
+	if (delete(@lis, retval)) {}
+	if (delete(@ld, retval)) {}
+}
+kprobe:__sk_destruct
+{
+	if (delete(@dis, arg0)) {}
+	if (delete(@lis, arg0)) {}
+	if (delete(@ld, arg0)) {}
+}
+
+kprobe:__inet_stream_connect
+{
+	$sk = (uint64)((struct socket *)arg0)->sk;
+	if (@ld[$sk]) {
+		if ($1 == 1 && !hostroot()) { signal("KILL"); }
+		printf("UAR-GUARD %s CVE-2026-143204 at=%s pid=%d uid=%d comm=%s\n",
+		       $1 == 1 && !hostroot() ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
+		system("/usr/local/lib/uar-guard/notify hit %d %d >/dev/null 2>&1 &", pid, uid);
+	}
+}
+
 kprobe:inet_listen
 {
 	$sk = (uint64)((struct socket *)arg0)->sk;
+	@lis[$sk] = 1;
 	if (@dis[$sk]) {
 		if ($1 == 1 && !hostroot()) { signal("KILL"); }
 		printf("UAR-GUARD %s CVE-2026-143204 at=%s pid=%d uid=%d comm=%s\n",
