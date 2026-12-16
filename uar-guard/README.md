@@ -20,7 +20,7 @@ watch mode to confirm that on your host.
 ```
 git pull
 make -C uar-guard watch     # log only; check `make -C uar-guard log` for a day
-make -C uar-guard enable    # log and SIGKILL the process
+make -C uar-guard enable    # log and SIGKILL the process (root is only logged)
 make -C uar-guard disable   # once the fixed kernel is running
 make -C uar-guard status
 make -C uar-guard test      # trigger each pattern harmlessly as user nobody

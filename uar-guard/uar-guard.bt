@@ -2,7 +2,9 @@
 // until the distribution ships a fixed kernel.
 //
 // $1 = 0  watch: log the suspicious pattern only
-// $1 = 1  kill:  log it and SIGKILL the calling process
+// $1 = 1  kill:  log it and SIGKILL the calling process, unless it is root
+//                (root has nothing to gain; package scripts and services run
+//                as root are only logged, so a false hit cannot break them)
 //
 // The syscall that matches still runs; the process dies on its way back to
 // user space, before it can take the next steps an exploit needs.
@@ -28,9 +30,9 @@ kprobe:inet_listen
 {
 	$sk = (uint64)((struct socket *)arg0)->sk;
 	if (@dis[$sk]) {
-		if ($1 == 1) { signal("KILL"); }
+		if ($1 == 1 && uid != 0) { signal("KILL"); }
 		printf("UAR-GUARD %s CVE-2026-143204 at=%s pid=%d uid=%d comm=%s\n",
-		       $1 == 1 ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
+		       $1 == 1 && uid != 0 ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
 		system("/usr/local/lib/uar-guard/notify hit %d %d >/dev/null 2>&1 &", pid, uid);
 	}
 }
@@ -38,9 +40,9 @@ kprobe:inet_listen
 // CVE-2026-143466: setsockopt(SOL_IPV6=41, IPV6_ADDRFORM=1).
 kprobe:do_ipv6_setsockopt /arg1 == 41 && arg2 == 1/
 {
-	if ($1 == 1) { signal("KILL"); }
+	if ($1 == 1 && uid != 0) { signal("KILL"); }
 	printf("UAR-GUARD %s CVE-2026-143466 at=%s pid=%d uid=%d comm=%s\n",
-	       $1 == 1 ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
+	       $1 == 1 && uid != 0 ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
 	system("/usr/local/lib/uar-guard/notify hit %d %d >/dev/null 2>&1 &", pid, uid);
 }
 
