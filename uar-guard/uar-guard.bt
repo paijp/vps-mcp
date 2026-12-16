@@ -3,8 +3,12 @@
 //
 // $1 = 0  watch: log the suspicious pattern only
 // $1 = 1  kill:  log it and SIGKILL the calling process, unless it is root
-//                (root has nothing to gain; package scripts and services run
-//                as root are only logged, so a false hit cannot break them)
+//                on the host itself (it has nothing to gain; package scripts
+//                and root services are only logged, so a false hit cannot
+//                break them). Root inside a container IS killed: the exploit
+//                would take it out of the container to the host.
+//
+// "On the host" = in the initial PID namespace (PROC_PID_INIT_INO).
 //
 // The syscall that matches still runs; the process dies on its way back to
 // user space, before it can take the next steps an exploit needs.
@@ -26,13 +30,18 @@ kprobe:tcp_disconnect { @dis[arg0] = 1; }
 kretprobe:sk_alloc    { if (delete(@dis, retval)) {} }
 kprobe:__sk_destruct  { if (delete(@dis, arg0)) {} }
 
+macro hostroot()
+{
+	uid == 0 && curtask->nsproxy->pid_ns_for_children->ns.inum == 4026531836
+}
+
 kprobe:inet_listen
 {
 	$sk = (uint64)((struct socket *)arg0)->sk;
 	if (@dis[$sk]) {
-		if ($1 == 1 && uid != 0) { signal("KILL"); }
+		if ($1 == 1 && !hostroot()) { signal("KILL"); }
 		printf("UAR-GUARD %s CVE-2026-143204 at=%s pid=%d uid=%d comm=%s\n",
-		       $1 == 1 && uid != 0 ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
+		       $1 == 1 && !hostroot() ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
 		system("/usr/local/lib/uar-guard/notify hit %d %d >/dev/null 2>&1 &", pid, uid);
 	}
 }
@@ -40,9 +49,9 @@ kprobe:inet_listen
 // CVE-2026-143466: setsockopt(SOL_IPV6=41, IPV6_ADDRFORM=1).
 kprobe:do_ipv6_setsockopt /arg1 == 41 && arg2 == 1/
 {
-	if ($1 == 1 && uid != 0) { signal("KILL"); }
+	if ($1 == 1 && !hostroot()) { signal("KILL"); }
 	printf("UAR-GUARD %s CVE-2026-143466 at=%s pid=%d uid=%d comm=%s\n",
-	       $1 == 1 && uid != 0 ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
+	       $1 == 1 && !hostroot() ? "killed" : "seen", strftime("%H:%M:%S", nsecs), pid, uid, comm);
 	system("/usr/local/lib/uar-guard/notify hit %d %d >/dev/null 2>&1 &", pid, uid);
 }
 
