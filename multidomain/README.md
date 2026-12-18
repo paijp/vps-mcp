@@ -68,6 +68,9 @@ Makefile
 
 ## Prerequisites
 
+- A Rocky Linux 10 or Debian 13 host (the Makefile handles dnf and apt; on
+  Debian, `setupdone` also installs chrony, curl, dig and jq, which a minimal
+  Debian lacks)
 - Podman (rootful)
 - Go 1.21+
 - `make`
@@ -241,6 +244,42 @@ Delete a container (manual):
 podman stop test.example.org-web && podman rm test.example.org-web
 rm -f test.example.org__alice@example.com.done
 ```
+
+### Rocky Linux or Debian containers
+
+Containers are Rocky Linux 10 by default (`container/Containerfile`, image
+`vps-mcp:latest`). A Debian 13 image is also available
+(`container/Containerfile.debian`, image `vps-mcp-debian:latest`) and is chosen
+per container with `IMAGE=`, so both kinds can run on one host:
+
+```sh
+make image-debian                                                     # build it once
+make IMAGE=vps-mcp-debian:latest test.example.org__alice@example.com.done
+make IMAGE=vps-mcp-debian:latest shop.example.org__alice@example.com.create3
+```
+
+The Debian image has the same nginx layout (`mcp.d/`, `app.d/`), scripts and MCP
+server; only what Debian names or places differently changes:
+
+| | Rocky (`vps-mcp:latest`) | Debian (`vps-mcp-debian:latest`) |
+|---|---|---|
+| Packages | dnf (AppStream, EPEL) | apt |
+| Automatic security updates | `dnf-automatic-install.timer` | unattended-upgrades (`apt-daily-upgrade.timer`) |
+| nginx user / modules | `nginx` / `/usr/share/nginx/modules` | `nginx` (created in the image, as on Rocky) / `/etc/nginx/modules-enabled` |
+| certbot renewal timer | `certbot-renew.timer` | `certbot.timer` |
+| PHP (when an app installs it) | `php-fpm`, socket `/run/php-fpm/www.sock` | `php8.4-fpm`, socket `/run/php/php8.4-fpm.sock` (set `listen` in `/etc/php/8.4/fpm/pool.d/www.conf` to keep a Rocky app's path) |
+
+Why pick one or the other: Debian ships upstream point releases of PHP and
+similar software quickly under the same version numbers, so it is easy to see
+whether a fix is in; Rocky backports fixes into fixed versions and supports a
+release for longer (Rocky 10 until 2035, Debian 13 until about 2030 with LTS)
+and adds newer language versions as extra streams during its lifetime.
+
+Maintenance covers both: `make updatehost` also rebuilds `vps-mcp-debian:latest`
+where it exists, `make check` compares both images with the repository, and
+`make hostcheck` lists Rocky and Debian containers (OS column `10.x` / `deb13`).
+`make mcpupdate` / `make mcpstage` work the same way in both, since the MCP
+server is one static binary.
 
 ## Three-container sets (production / staging / development)
 
