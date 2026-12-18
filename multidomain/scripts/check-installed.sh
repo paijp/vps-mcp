@@ -276,18 +276,24 @@ fi
 # but the image itself only picks up repo changes when `make image` is re-run.
 # Compare the repo's container/mcp/main.go against the copies
 # baked into the image so image drift is visible too.
-if command -v podman >/dev/null 2>&1 && podman image exists "${IMAGE:-vps-mcp:latest}" 2>/dev/null; then
-    for f in container/mcp/main.go; do
-        base=$(basename "$f")
-        baked="$tmp/baked.$base"
-        if podman run --rm --entrypoint cat "${IMAGE:-vps-mcp:latest}" "/opt/mcp/$base" > "$baked" 2>/dev/null; then
-            if cmp -s "$f" "$baked"; then
-                echo "OK       image:${IMAGE:-vps-mcp:latest}:/opt/mcp/$base"
-            else
-                echo "DIFFER   image:${IMAGE:-vps-mcp:latest}:/opt/mcp/$base  (source: $f) — run 'make image' to rebuild"
-                status=1
+# Both images are checked: the Rocky one (vps-mcp:latest, or $IMAGE) and the
+# Debian one (vps-mcp-debian:latest) where it has been built.
+if command -v podman >/dev/null 2>&1; then
+    for img in "${IMAGE:-vps-mcp:latest}" vps-mcp-debian:latest; do
+        podman image exists "$img" 2>/dev/null || continue
+        case $img in vps-mcp-debian:*) rebuild="make image-debian" ;; *) rebuild="make image" ;; esac
+        for f in container/mcp/main.go; do
+            base=$(basename "$f")
+            baked="$tmp/baked.$base"
+            if podman run --rm --entrypoint cat "$img" "/opt/mcp/$base" > "$baked" 2>/dev/null; then
+                if cmp -s "$f" "$baked"; then
+                    echo "OK       image:$img:/opt/mcp/$base"
+                else
+                    echo "DIFFER   image:$img:/opt/mcp/$base  (source: $f) — run '$rebuild' to rebuild"
+                    status=1
+                fi
             fi
-        fi
+        done
     done
 fi
 

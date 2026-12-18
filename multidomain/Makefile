@@ -46,7 +46,7 @@ export VPS_MCP_GOAL ?= $(MAKECMDGOALS)
 # toolchain go.mod asks for (from proxy.golang.org) when the local one is older.
 export GOTOOLCHAIN ?= auto
 
-.PHONY: help image image-debian install-binaries install-services list domains mcpupdate check checkall updatehost updateall mcpstage autostage status hostcheck zonecheck
+.PHONY: help image image-debian image-debian-if-present install-binaries install-services list domains mcpupdate check checkall updatehost updateall mcpstage autostage status hostcheck zonecheck
 
 # ── help ──────────────────────────────────────────────────────────────────────
 
@@ -895,7 +895,13 @@ hostcheck:
 # proxies' listening sockets are held by systemd, mcpupdate keeps the Bearer
 # hash). Files these targets install are overwritten with the repo version,
 # so local edits to them are lost — `make check` first shows any drift.
-updatehost: install-binaries install-services image autostage
+updatehost: install-binaries install-services image image-debian-if-present autostage
+
+# Rebuild the Debian image only on hosts that use it (it exists), so updatehost
+# keeps it as current as the Rocky one without building it everywhere.
+image-debian-if-present:
+	@if podman image exists vps-mcp-debian:latest; then $(MAKE) --no-print-directory image-debian; \
+	else echo "vps-mcp-debian:latest not present; skipping (make image-debian builds it)"; fi
 
 updateall: updatehost
 	$(MAKE) --no-print-directory mcpupdate

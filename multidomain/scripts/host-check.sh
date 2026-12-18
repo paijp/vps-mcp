@@ -117,23 +117,39 @@ if ! command -v podman >/dev/null; then echo "podman なし"; exit 0; fi
 printf '%-36s %-6s %-12s %-6s %-14s %-6s %-16s %-10s %-10s %-5s %-6s %s\n' NAME OS NGINX HTTP2 PHP-FPM PHP-S HTTPD MOD_HTTP2 NODE JAVA SECUPD RESTART
 for c in $(podman ps --format '{{.Names}}'); do
   podman exec "$c" sh -c '
-    os=$(sed -n "s/.*release \([0-9.]*\).*/\1/p" /etc/rocky-release 2>/dev/null)
-    v() { rpm -q --qf "%{VERSION}-%{RELEASE}" "$1" 2>/dev/null | grep -v "not installed" | sed "s/\.el10.*//" || true; }
+    # Rocky (dnf/rpm) or Debian (apt/dpkg, Containerfile.debian) container.
+    . /etc/os-release 2>/dev/null
+    case "$ID" in
+      debian)
+        os="deb${VERSION_ID}"
+        v() { dpkg-query -W -f="\${db:Status-Abbrev} \${Version}\n" "$1" 2>/dev/null | awk "/^ii/{print \$2}" | sed "s/[+~]deb.*//;s/^[0-9]*://"; }
+        fpm=$(systemctl list-units --type=service --no-legend "php*-fpm.service" 2>/dev/null | awk "{print \$1}" | head -1); fpm=${fpm%.service}
+        phppkg=${fpm:-php-fpm}; httpdpkg=apache2; h2pkg=; javaglob="openjdk-*-jre-headless"
+        jv=$(dpkg-query -W -f="\${db:Status-Abbrev}\n" $javaglob 2>/dev/null | grep -c "^ii")
+        su=$(apt list --upgradable 2>/dev/null | grep -c -- "-security")
+        ;;
+      *)
+        os=$(sed -n "s/.*release \([0-9.]*\).*/\1/p" /etc/rocky-release 2>/dev/null)
+        v() { rpm -q --qf "%{VERSION}-%{RELEASE}" "$1" 2>/dev/null | grep -v "not installed" | sed "s/\.el10.*//" || true; }
+        fpm=php-fpm; phppkg=php-fpm; httpdpkg=httpd; h2pkg=mod_http2
+        jv=$(rpm -qa "java-*-openjdk-headless" 2>/dev/null | wc -l)
+        su=$(dnf -q -C updateinfo list --security 2>/dev/null | wc -l)
+        ;;
+    esac
     st() { systemctl is-active "$1" 2>/dev/null | cut -c1-3; }
     ng=$(v nginx); h2=$(nginx -T 2>/dev/null | grep -cE "^[^#]*(http2[[:space:]]+on|listen[^;]*http2)")
-    php=$(v php-fpm); [ -n "$php" ] && php="$php($(st php-fpm))"
+    php=$(v $phppkg); [ -n "$php" ] && php="$php($(st $fpm))"
     phps=$(pgrep -cf "(^|/)php[0-9.]* .*-S " 2>/dev/null); phps=${phps:-0}
-    hd=$(v httpd);    [ -n "$hd" ]  && hd="$hd($(st httpd))"
-    m2=$(v mod_http2)
+    hd=$(v $httpdpkg); [ -n "$hd" ] && hd="$hd($(st $httpdpkg))"
+    m2=; [ -n "$h2pkg" ] && m2=$(v $h2pkg)
     nd=$(v nodejs)
-    jv=$(rpm -qa "java-*-openjdk-headless" 2>/dev/null | wc -l)
-    su=$(dnf -q -C updateinfo list --security 2>/dev/null | wc -l)
     rs=$(for p in /proc/[0-9]*; do grep -qsE " /(usr|lib|lib64)/[^ ]* \(deleted\)\$" "$p/maps" && cat "$p/comm" 2>/dev/null; done | sort -u | grep -vxE "systemd|systemd-.*|\(sd-pam\)|agetty|dbus-.*" | tr "\n" "," | sed "s/,\$//")
     printf "%-6s %-12s %-6s %-14s %-6s %-16s %-10s %-10s %-5s %-6s %s\n" "${os:--}" "${ng:--}" "$h2" "${php:--}" "$phps" "${hd:--}" "${m2:--}" "${nd:--}" "$jv" "$su" "${rs:--}"
   ' 2>/dev/null | sed "s|^|$(printf '%-36s ' "$c")|"
 done
 echo
 echo "stopped containers: $(podman ps -a --filter status=exited --format '{{.Names}}' | wc -l)"
-echo "(注) SECUPD はコンテナ内のキャッシュ(dnf -C)による件数。0 でも最新とは限らない"
+echo "(注) SECUPD はコンテナ内のキャッシュ(Rocky: dnf -C / Debian: apt のパッケージ一覧)による件数。0 でも最新とは限らない"
+echo "(注) OS 欄: Rocky は版番号、Debian は deb<版>。Debian の MOD_HTTP2 は apache2 本体に含まれるため - 表示"
 echo "(注) RESTART は更新で置き換わったファイルを使い続けているプロセス(systemd 系は除く)。再起動で反映される"
 echo "(注) PHP-S は PHP 組み込みサーバ(php -S)のプロセス数。PHP 更新後は php-fpm と同様に再起動が必要"
