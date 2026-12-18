@@ -12,17 +12,29 @@ export LC_ALL=C
 [ "$(id -u)" = 0 ] || { echo "root で実行してください (sudo bash $0)"; exit 1; }
 
 h() { printf '\n== %s\n' "$*"; }
-pkgs() { for p in "$@"; do rpm -q "$p" 2>/dev/null | grep -v 'not installed'; done; }
+if command -v dnf >/dev/null 2>&1; then DNF=1; else DNF=; fi
+pkgs() {
+  for p in "$@"; do
+    if [ -n "$DNF" ]; then rpm -q "$p" 2>/dev/null | grep -v 'not installed'
+    else dpkg-query -W -f='${db:Status-Abbrev} ${Package}-${Version}\n' "$p" 2>/dev/null | awk '/^ii/{print $2}'; fi
+  done
+}
 http2_count() { nginx -T 2>/dev/null | grep -cE '^[^#]*(http2[[:space:]]+on|listen[^;]*http2)' || true; }
 
 h "host / os"
 head -2 /etc/os-release | tr '\n' ' '; echo
 echo "kernel(running): $(uname -r)   boot: $(uptime -s)"
-echo "kernel(installed): $(rpm -q kernel-core 2>/dev/null | sed 's/kernel-core-//' | tr '\n' ' ')"
-echo "reboot needed: $(dnf -q needs-restarting -r >/dev/null 2>&1 && echo no || echo YES)"
+if [ -n "$DNF" ]; then
+  echo "kernel(installed): $(rpm -q kernel-core 2>/dev/null | sed 's/kernel-core-//' | tr '\n' ' ')"
+  echo "reboot needed: $(dnf -q needs-restarting -r >/dev/null 2>&1 && echo no || echo YES)"
+else
+  echo "kernel(installed): $(ls /boot/vmlinuz-* 2>/dev/null | sed 's|/boot/vmlinuz-||' | tr '\n' ' ')"
+  echo "reboot needed: $([ -e /var/run/reboot-required ] && echo YES || echo no)"
+fi
 old=$(for p in /proc/[0-9]*; do grep -qsE " /(usr|lib|lib64)/[^ ]* \(deleted\)$" "$p/maps" && cat "$p/comm" 2>/dev/null; done | sort -u | tr '\n' ' ')
 echo "processes using replaced files (restart to apply updates): ${old:-none}"
 
+if [ -n "$DNF" ]; then
 h "pending security updates (host)"
 n=$(dnf -q updateinfo list --security 2>/dev/null | wc -l)
 echo "count: $n"
@@ -32,13 +44,30 @@ h "all pending updates (host, security + other)"
 o=$(dnf -q check-update 2>/dev/null | grep -cE '^[[:alnum:]_.+-]+\.(x86_64|noarch|aarch64|i686)[[:space:]]')
 echo "count: $o"
 [ "$o" -gt 0 ] && dnf -q check-update 2>/dev/null | grep -E '^[[:alnum:]_.+-]+\.(x86_64|noarch|aarch64|i686)[[:space:]]' | awk '{print $1, $2, $3}' | head -15
+else
+# apt: uses the cached package lists (apt-daily refreshes them); nothing is changed.
+up=$(apt list --upgradable 2>/dev/null | grep -v '^Listing')
+h "pending security updates (host)"
+n=$(printf '%s\n' "$up" | grep -c -- '-security' || true)
+echo "count: $n"
+[ "$n" -gt 0 ] && printf '%s\n' "$up" | grep -- '-security' | awk '{print $1, $2}' | head -30
+
+h "all pending updates (host, security + other)"
+o=$(printf '%s\n' "$up" | grep -c . || true)
+echo "count: $o"
+[ "$o" -gt 0 ] && printf '%s\n' "$up" | awk '{print $1, $2}' | head -15
+fi
 
 h "auto update / reboot"
-grep -hE '^(upgrade_type|apply_updates|reboot) ' /etc/dnf/automatic.conf 2>/dev/null | tr '\n' ' '; echo
-for t in dnf-automatic.timer dnf-automatic-install.timer vps-mcp-reboot.timer weekly-reboot.timer; do
+if [ -n "$DNF" ]; then
+  grep -hE '^(upgrade_type|apply_updates|reboot) ' /etc/dnf/automatic.conf 2>/dev/null | tr '\n' ' '; echo
+else
+  grep -hE 'APT::Periodic::(Update-Package-Lists|Unattended-Upgrade)' /etc/apt/apt.conf.d/20auto-upgrades 2>/dev/null | tr '\n' ' '; echo
+fi
+for t in dnf-automatic.timer dnf-automatic-install.timer apt-daily-upgrade.timer vps-mcp-reboot.timer weekly-reboot.timer; do
   e=$(systemctl is-enabled "$t" 2>/dev/null); printf '%s=%s ' "$t" "${e:--}"
 done; echo
-systemctl list-timers --all --no-legend 2>/dev/null | grep -E 'reboot|dnf-automatic' | awk '{print $NF, "next:", $1, $2, $3}'
+systemctl list-timers --all --no-legend 2>/dev/null | grep -E 'reboot|dnf-automatic|apt-daily-upgrade' | awk '{print $NF, "next:", $1, $2, $3}'
 
 h "journald"
 [ -d /var/log/journal ] && echo "persistent: yes" || echo "persistent: NO (volatile)"
@@ -51,9 +80,9 @@ echo "sysconfig OPTIONS: $(grep -hE '^OPTIONS=' /etc/sysconfig/sshd 2>/dev/null)
 echo "running: $(ps -o args= -C sshd | grep listener | head -1)"
 sshd -T 2>/dev/null | grep -E '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|pubkeyauthentication) ' | tr '\n' ' '; echo
 echo "(注) 起動引数の -oPasswordAuthentication=no は sshd -T に反映されない"
-echo "failed password (7d): $(journalctl -u sshd --since -7days --no-pager 2>/dev/null | grep -c 'Failed password')"
-echo "invalid user   (7d): $(journalctl -u sshd --since -7days --no-pager 2>/dev/null | grep -c 'Invalid user')"
-echo "accepted login (7d): $(journalctl -u sshd --since -7days --no-pager 2>/dev/null | grep -c 'Accepted ')"
+echo "failed password (7d): $(journalctl -u sshd -u ssh --since -7days --no-pager 2>/dev/null | grep -c 'Failed password')"
+echo "invalid user   (7d): $(journalctl -u sshd -u ssh --since -7days --no-pager 2>/dev/null | grep -c 'Invalid user')"
+echo "accepted login (7d): $(journalctl -u sshd -u ssh --since -7days --no-pager 2>/dev/null | grep -c 'Accepted ')"
 
 h "NoisyTCP (CVE-2026-99288) mitigation status"
 echo "net.ipv4.tcp_syncookies=$(sysctl -n net.ipv4.tcp_syncookies)  rps_sock_flow_entries=$(cat /proc/sys/net/core/rps_sock_flow_entries)"
@@ -66,11 +95,11 @@ for d in /sys/class/net/*; do
 done
 
 h "host packages of interest"
-pkgs nginx httpd mod_http2 php-fpm nodejs java-21-openjdk-headless java-25-openjdk-headless bind openssh-server openssl glibc postfix mariadb-server mysql-server postgresql-server redis valkey
+pkgs nginx httpd mod_http2 php-fpm nodejs java-21-openjdk-headless java-25-openjdk-headless bind bind9 openssh-server openssl glibc libc6 postfix podman golang-go chrony mariadb-server mysql-server postgresql-server redis valkey
 for s in nginx httpd php-fpm named postfix vps-proxy443.socket vps-proxy80.socket; do
   printf '%s=%s ' "$s" "$(systemctl is-active "$s" 2>/dev/null)"
 done; echo
-[ -f /etc/named.conf ] && echo "named GSS-TSIG directives: $(grep -rcE 'tkey-gssapi' /etc/named.conf /etc/named/ 2>/dev/null | awk -F: '{s+=$2} END{print s+0}')"
+[ -f /etc/named.conf ] || [ -d /etc/bind ] && echo "named GSS-TSIG directives: $(grep -rcE 'tkey-gssapi' /etc/named.conf /etc/named/ /etc/bind/ 2>/dev/null | awk -F: '{s+=$2} END{print s+0}')"
 if command -v nginx >/dev/null; then echo "host nginx http2 directives: $(http2_count)"; else echo "host nginx http2 directives: n/a"; fi
 # Databases: listening address only (127.0.0.1 / ::1 / unix = not reachable from outside)
 ss -ltnpH 2>/dev/null | awk '/"(mariadbd|mysqld|postgres|redis-server|valkey-server)"/ {match($0, /"[a-z-]+"/); n=substr($0, RSTART+1, RLENGTH-2); a=$4; if (a !~ /^(127\.|\[::1\]|0\.0\.0\.0:|\*:|\[::\]:)/) { sub(/.*:/, "", a); a="(own-ip):" a }; print "db listen:", n, a}' | sort -u

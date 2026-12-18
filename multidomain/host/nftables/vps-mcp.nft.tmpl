@@ -75,6 +75,11 @@ table inet vps-mcp {
         meta skuid __UID_PROXY443__ ip daddr 10.89.0.0/24 accept
         meta skuid __UID_PROXY80__  ip daddr 10.89.0.0/24 accept
 
+        # Debian apt downloads as the unprivileged _apt user (dnf runs as root,
+        # so on Rocky this is uid 0 and redundant). Without it apt-get and
+        # unattended-upgrades cannot reach the mirrors.
+        meta skuid __UID_APT__ accept
+
         # Postfix mail relay: unrestricted outbound for DNS lookups and SMTP delivery.
         meta skuid __UID_POSTFIX__ accept
 

@@ -7,6 +7,9 @@ Syslog          yes
 SyslogSuccess   yes
 Socket          inet:8891@127.0.0.1
 UserID          opendkim
+# Debian's opendkim.service (Type=forking) waits for this PIDFile; Rocky passes
+# the same path with -P, so setting it here is harmless there.
+PidFile         /run/opendkim/opendkim.pid
 
 # Per-domain keys. `make <domain>.dnsdone` adds one line to each table:
 #   KeyTable:      <domain> <domain>:mail:/etc/opendkim/keys/<domain>/mail.private

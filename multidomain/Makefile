@@ -41,6 +41,11 @@ masked = $(if $(RAW),$(1),{ rc=$$( { { $(1) 2>&1; echo $$? >&3; } | sh scripts/m
 # targets (sub-makes inherit it through the environment).
 export VPS_MCP_GOAL ?= $(MAKECMDGOALS)
 
+# Distro Go packages (Debian, Rocky) ship GOTOOLCHAIN=local in go.env, so a
+# go.mod newer than the packaged Go fails to build. auto lets go fetch the
+# toolchain go.mod asks for (from proxy.golang.org) when the local one is older.
+export GOTOOLCHAIN ?= auto
+
 .PHONY: help image install-binaries install-services list domains mcpupdate check checkall updatehost updateall mcpstage autostage status hostcheck zonecheck
 
 # ── help ──────────────────────────────────────────────────────────────────────
@@ -208,7 +213,7 @@ help:
 	if command -v apt-get >/dev/null 2>&1; then \
 	    apt-get update; \
 	    apt-get upgrade -y; \
-	    apt-get install -y podman golang-go postfix opendkim opendkim-tools unattended-upgrades; \
+	    apt-get install -y podman golang-go postfix opendkim opendkim-tools unattended-upgrades chrony curl bind9-dnsutils jq; \
 	elif command -v dnf >/dev/null 2>&1; then \
 	    dnf install -y epel-release || dnf install -y "https://dl.fedoraproject.org/pub/epel/epel-release-latest-$$(rpm -E %rhel).noarch.rpm"; \
 	    dnf upgrade -y; \
@@ -220,7 +225,9 @@ help:
 	chgrp opendkim /etc/opendkim/KeyTable /etc/opendkim/SigningTable; \
 	chmod 640 /etc/opendkim/KeyTable /etc/opendkim/SigningTable; \
 	install -m 644 host/opendkim/opendkim.conf.tmpl /etc/opendkim.conf; \
-	systemctl enable --now opendkim; \
+	# restart, not just enable --now: apt starts the daemon at install time
+	# with the distro config, and enable --now leaves that process running.
+	systemctl enable opendkim; systemctl restart opendkim; \
 	postconf -e "inet_interfaces = all"; \
 	postconf -e "inet_protocols = ipv4"; \
 	postconf -e "mynetworks = 127.0.0.0/8 10.89.0.0/24"; \
@@ -229,7 +236,8 @@ help:
 	postconf -e "non_smtpd_milters = inet:127.0.0.1:8891"; \
 	postconf -e "milter_protocol = 6"; \
 	postconf -e "milter_default_action = accept"; \
-	systemctl enable --now postfix
+	systemctl enable postfix
+	systemctl restart postfix
 	# firewalld (enabled by default on Rocky) keeps its own nftables table, which
 	# can drop traffic vps-mcp.nft allows and rebuilds rules on start/reload,
 	# wiping the vps-mcp and podman rules. vps-mcp.nft is the only firewall here.
@@ -323,11 +331,13 @@ install-services:
 	UID443=$$(id -u proxy443); UID80=$$(id -u proxy80); UID_POSTFIX=$$(id -u postfix); \
 	UID_NAMED=$$(id -u named 2>/dev/null || id -u bind 2>/dev/null || echo 0); \
 	UID_CHRONY=$$(id -u chrony 2>/dev/null || id -u _chrony 2>/dev/null || echo 0); \
+	UID_APT=$$(id -u _apt 2>/dev/null || echo 0); \
 	sed -e "s|__UID_PROXY443__|$$UID443|g" \
 	    -e "s|__UID_PROXY80__|$$UID80|g" \
 	    -e "s|__UID_POSTFIX__|$$UID_POSTFIX|g" \
 	    -e "s|__UID_NAMED__|$$UID_NAMED|g" \
 	    -e "s|__UID_CHRONY__|$$UID_CHRONY|g" \
+	    -e "s|__UID_APT__|$$UID_APT|g" \
 	    host/nftables/vps-mcp.nft.tmpl > /etc/nftables.d/vps-mcp.nft
 	# nftables.service loads /etc/sysconfig/nftables.conf on Rocky/RHEL and
 	# /etc/nftables.conf on Debian; the include must go in the file it loads,
@@ -335,7 +345,8 @@ install-services:
 	NFTCONF=/etc/nftables.conf; \
 	test -f /etc/sysconfig/nftables.conf && NFTCONF=/etc/sysconfig/nftables.conf; \
 	grep -qF 'include "/etc/nftables.d/*.nft"' $$NFTCONF 2>/dev/null || \
-	    printf '\ninclude "/etc/nftables.d/*.nft"\n' >> $$NFTCONF
+	    printf '\ninclude "/etc/nftables.d/*.nft"\n' >> $$NFTCONF; \
+	sed -i 's/^flush ruleset/# flush ruleset  (disabled by vps-mcp: it wipes the podman rules on restart; vps-mcp.nft replaces its own table)/' $$NFTCONF
 	systemctl enable nftables
 	nft -f /etc/nftables.d/vps-mcp.nft
 	# Outbound mail limits per container (client IP on the relay):
@@ -345,7 +356,7 @@ install-services:
 	#   - vps-mcp-mailquota policy: 200 messages per day (excess gets 5xx).
 	# Idempotent, so re-running install-services applies it to existing hosts.
 	useradd -r -s /sbin/nologin vpsmailq 2>/dev/null || true
-	install -m 755 host/postfix/vps-mcp-mailquota.sh /usr/local/libexec/vps-mcp-mailquota.sh
+	install -D -m 755 host/postfix/vps-mcp-mailquota.sh /usr/local/libexec/vps-mcp-mailquota.sh
 	install -d -m 700 -o vpsmailq -g vpsmailq /var/lib/vps-mcp-mailquota
 	postconf -M "vps-mcp-mailquota/unix=vps-mcp-mailquota unix - n n - 0 spawn user=vpsmailq argv=/usr/local/libexec/vps-mcp-mailquota.sh"
 	postconf -e "vps-mcp-mailquota_time_limit = 3600s"
@@ -361,7 +372,7 @@ install-services:
 	#     the dev container (recipient_delimiter makes the +<staging> part work)
 	#   - staging view: an OCI hook binds each staging rootfs read-only under
 	#     /run/vps-mcp/view, set up at boot by vps-mcp-view.service
-	command -v jq >/dev/null 2>&1 || dnf install -y jq
+	command -v jq >/dev/null 2>&1 || { command -v apt-get >/dev/null 2>&1 && apt-get install -y jq || dnf install -y jq; }
 	install -m 755 host/three/vps-mcp-containers.sh      /usr/local/libexec/vps-mcp-containers.sh
 	install -m 755 host/three/vps-mcp-stgmail-forward.sh /usr/local/libexec/vps-mcp-stgmail-forward.sh
 	install -m 755 host/three/vps-mcp-stgview-hook.sh    /usr/local/libexec/vps-mcp-stgview-hook.sh
@@ -405,7 +416,7 @@ sshsec.done:
 	# Uses the nftables banaction (firewalld is masked on this host).
 	# The 00-vps-mcp.conf drop-in overrides the distro's 00-firewalld.conf.
 	if command -v apt-get >/dev/null 2>&1; then \
-	    apt-get install -y fail2ban; \
+	    apt-get install -y fail2ban python3-systemd; \
 	elif command -v dnf >/dev/null 2>&1; then \
 	    dnf install -y fail2ban; \
 	fi
