@@ -105,7 +105,11 @@ COPY nginx/listen443.conf nginx/listen443-main.conf nginx/http80-default.conf \
 
 # ── Postfix nullclient ────────────────────────────────────────────────────────
 # myhostname is set by vps-mcp-init.sh at runtime.
+# mynetworks: Debian's main.cf lists only 127.0.0.0/8, so an application that
+# connects to "localhost:25" over IPv6 (::1) is refused with "Relay access
+# denied". Rocky's default includes [::1]/128.
 RUN postconf -e \
+    "mynetworks = 127.0.0.0/8 [::1]/128" \
     "relayhost = [10.89.0.1]:25" \
     "inet_interfaces = loopback-only" \
     "mydestination =" \
