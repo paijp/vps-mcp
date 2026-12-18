@@ -393,7 +393,8 @@ install-services:
 	         vps-mcp-stgmail.service vps-mcp-stgmail-retry.service vps-mcp-stgmail-retry.timer; do \
 	    install -m 644 host/systemd/$$u /etc/systemd/system/; \
 	done
-	install -d -m 755 -o nobody -g nobody /var/spool/vps-mcp-stgmail
+	# nobody's group is "nobody" on Rocky, "nogroup" on Debian.
+	install -d -m 755 -o nobody -g $$(id -gn nobody) /var/spool/vps-mcp-stgmail
 	grep -q '^stgcapture:' /etc/aliases || echo 'stgcapture: /var/spool/vps-mcp-stgmail/' >> /etc/aliases
 	newaliases
 	postconf -e "recipient_delimiter = +"
