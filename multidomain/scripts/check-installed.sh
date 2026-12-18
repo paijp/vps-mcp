@@ -331,7 +331,12 @@ if command -v podman >/dev/null 2>&1; then
         check_in_container "$c" container/systemd/certbot-deploy.sh /usr/local/bin/certbot-deploy.sh
         # nginx configs use "orig" mode: operators are expected to add their own
         # location blocks, so only drift in the repo-provided content is flagged.
-        check_in_container "$c" container/nginx/nginx.conf          /etc/nginx/nginx.conf          cat cat orig
+        # Debian containers (Containerfile.debian) ship nginx.debian.conf.
+        if podman exec "$c" test -e /etc/debian_version 2>/dev/null; then
+            check_in_container "$c" container/nginx/nginx.debian.conf /etc/nginx/nginx.conf      cat cat orig
+        else
+            check_in_container "$c" container/nginx/nginx.conf          /etc/nginx/nginx.conf          cat cat orig
+        fi
         # vps-mcp.conf: replay the server_name substitution and normalise the
         # ssl_certificate* lines on both sides (see render_vhost / norm_cert).
         check_in_container "$c" container/nginx/vps-mcp.conf        /etc/nginx/conf.d/vps-mcp.conf render_vhost norm_cert orig
