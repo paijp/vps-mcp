@@ -371,12 +371,12 @@ if command -v podman >/dev/null 2>&1; then
         # image built before they were added carries none of them; the
         # executable is what matters, so test the command, not the package.
         # `make mcpupdate` installs whatever is reported MISSING here.
-        _toolreport=$(echo "$MCP_TOOLS" | while read -r cmd pkg; do
+        _toolreport=$(echo "$MCP_TOOLS" | while read -r cmd pkg debpkg; do
             [ -n "$cmd" ] || continue
             if podman exec "$c" sh -c "command -v $cmd" >/dev/null 2>&1; then
                 echo "OK       $c: tool:$cmd"
             else
-                echo "MISSING  $c: tool:$cmd  (package: $pkg) — run 'make ${c%-web}.mcpupdate'"
+                echo "MISSING  $c: tool:$cmd  (package: $pkg / Debian: $debpkg) — run 'make ${c%-web}.mcpupdate'"
             fi
         done)
         echo "$_toolreport"

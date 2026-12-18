@@ -8,21 +8,21 @@
 # These are what exec_command reaches for when diagnosing a live container; the
 # Rocky base image ships few of them. One entry per line:
 #
-#   <command>  <package>
+#   <command>  <Rocky package>  <Debian package>
 #
 # The command is what is actually tested — `sqlite3` comes from the `sqlite`
 # package and `ps` from `procps-ng`, so package names alone would not tell you
-# whether the binary is there. Containers are always Rocky Linux (dnf), so
-# unlike the full edition there is only one package column.
+# whether the binary is there. Containers are Rocky Linux (dnf) unless built
+# from Containerfile.debian (apt); the column used depends on the container.
 
 MCP_TOOLS='
-ss       iproute
-ps       procps-ng
-lsof     lsof
-sqlite3  sqlite
-jq       jq
-git      git-core
-make     make
-rsync    rsync
-dig      bind-utils
+ss       iproute     iproute2
+ps       procps-ng   procps
+lsof     lsof        lsof
+sqlite3  sqlite      sqlite3
+jq       jq          jq
+git      git-core    git
+make     make        make
+rsync    rsync       rsync
+dig      bind-utils  bind9-dnsutils
 '

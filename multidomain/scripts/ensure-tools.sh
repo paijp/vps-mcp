@@ -18,11 +18,18 @@ dir=$(dirname "$0")
 # shellcheck disable=SC1091
 . "$dir/tools.sh"
 
+# Debian containers (Containerfile.debian) use apt and the third column.
+if podman exec "$c" sh -c "command -v apt-get" >/dev/null 2>&1; then
+    inst="apt-get install -y"
+else
+    inst="dnf install -y"
+fi
+
 missing=$(
-    echo "$MCP_TOOLS" | while read -r cmd pkg; do
+    echo "$MCP_TOOLS" | while read -r cmd pkg debpkg; do
         [ -n "$cmd" ] || continue
         podman exec "$c" sh -c "command -v $cmd" >/dev/null 2>&1 && continue
-        echo "$pkg"
+        case $inst in apt*) echo "$debpkg" ;; *) echo "$pkg" ;; esac
     done | tr '\n' ' '
 )
 
@@ -32,10 +39,10 @@ if [ -z "$(printf '%s' "$missing" | tr -d ' ')" ]; then
 fi
 
 printf "    %s: installing missing tools: %s\n" "$c" "$missing"
-if podman exec "$c" sh -c "dnf install -y $missing" >/dev/null; then
+if podman exec "$c" sh -c "$inst $missing" >/dev/null; then
     printf "    %s: tools installed\n" "$c"
 else
-    printf "    %s: WARNING: install failed (%s). Run manually: podman exec %s dnf install -y %s\n" \
-        "$c" "$missing" "$c" "$missing" >&2
+    printf "    %s: WARNING: install failed (%s). Run manually: podman exec %s %s %s\n" \
+        "$c" "$missing" "$c" "$inst" "$missing" >&2
 fi
 exit 0

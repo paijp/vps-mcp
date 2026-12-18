@@ -1,0 +1,154 @@
+# https://github.com/paijp/vps-subdomain-mcp
+
+# ── MCP server build stage ────────────────────────────────────────────────────
+# The MCP server is a single static Go binary (stdlib only, no module
+# downloads). golang comes from AppStream, so no third-party image is needed;
+# the toolchain stays in this stage and never reaches the final image.
+FROM rockylinux:10 AS build
+RUN dnf install -y golang && dnf clean all
+COPY mcp/ /src/
+RUN cd /src && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -X main.sourceHash=$(sha256sum main.go | cut -c1-12)" -o /out/vps-mcp .
+
+FROM debian:trixie
+
+# ── Base system ───────────────────────────────────────────────────────────────
+# Debian 13 variant of Containerfile (select with IMAGE=vps-mcp-debian:latest,
+# built by `make image-debian`). Same layout and scripts as the Rocky image; the
+# differences are only what Debian names or places differently:
+#   - packages: iproute2 / procps / sqlite3 / git / bind9-dnsutils /
+#     libnginx-mod-stream, systemd-sysv for /sbin/init
+#   - automatic security updates: unattended-upgrades (apt-daily-upgrade.timer)
+#     instead of dnf-automatic
+#   - nginx runs as a user named nginx (as on Rocky) rather than www-data, so
+#     file ownership and php-fpm socket settings carry over from Rocky
+#     containers; modules load from /etc/nginx/modules-enabled
+#   - certbot's timer is certbot.timer (Rocky: certbot-renew.timer)
+# Keep the package list in sync with ../scripts/tools.sh (Debian column).
+ENV DEBIAN_FRONTEND=noninteractive
+RUN echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        systemd \
+        systemd-sysv \
+        dbus \
+        nginx \
+        libnginx-mod-stream \
+        certbot \
+        openssl \
+        ca-certificates \
+        postfix \
+        curl \
+        unattended-upgrades \
+        iproute2 \
+        procps \
+        lsof \
+        sqlite3 \
+        jq \
+        git \
+        make \
+        rsync \
+        bind9-dnsutils \
+        python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -r -d /var/lib/nginx -s /usr/sbin/nologin nginx \
+    && cp /usr/share/postfix/main.cf.debian /etc/postfix/main.cf
+
+# ── Disable unwanted units ────────────────────────────────────────────────────
+RUN systemctl mask \
+    getty@tty1.service \
+    console-getty.service \
+    systemd-logind.service
+
+# ── Persistent journal ────────────────────────────────────────────────────────
+# See Containerfile: journald needs /var/log/journal at start; size-capped.
+RUN mkdir -p /var/log/journal /etc/systemd/journald.conf.d \
+ && printf '[Journal]\nStorage=persistent\nSystemMaxUse=200M\n' \
+        > /etc/systemd/journald.conf.d/vps-mcp.conf
+
+# ── Automatic security updates ────────────────────────────────────────────────
+# unattended-upgrades installs the Debian-Security origin by default. The
+# container never reboots itself — the host's weekly reboot plus
+# --restart=always refreshes it. RandomizedDelaySec spreads the runs of the
+# containers on one host, as for dnf-automatic in the Rocky image.
+RUN printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' \
+        > /etc/apt/apt.conf.d/20auto-upgrades \
+    && mkdir -p /etc/systemd/system/apt-daily-upgrade.timer.d \
+    && printf '[Timer]\nRandomizedDelaySec=4h\n' \
+       > /etc/systemd/system/apt-daily-upgrade.timer.d/spread.conf
+
+# ── Self-signed certificate (replaced by certbot on first boot) ───────────────
+RUN mkdir -p /etc/nginx/ssl \
+    && openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
+       -keyout /etc/nginx/ssl/privkey.pem \
+       -out    /etc/nginx/ssl/fullchain.pem \
+       -subj   "/CN=localhost"
+
+# ── nginx configuration ───────────────────────────────────────────────────────
+# Replace the Debian nginx.conf (sites-enabled/default would conflict with
+# ours) with a clean version that only includes conf.d/.
+COPY nginx/nginx.debian.conf /etc/nginx/nginx.conf
+RUN rm -f /etc/nginx/sites-enabled/default
+COPY nginx/vps-mcp.conf   /etc/nginx/conf.d/vps-mcp.conf
+# The HTTPS server block includes mcp.d/ (MCP locations; emptied by
+# vps-mcp-init.sh on staging/prod) and app.d/ (one file per application).
+COPY nginx/mcp.conf          /etc/nginx/mcp.d/mcp.conf
+COPY nginx/app-default.conf  /etc/nginx/app.d/default.conf
+# Pieces every HTTPS server block includes, so forward mode (vps-mcp-mode.sh)
+# can switch all of them by rewriting a few files.
+COPY nginx/listen443.conf       /etc/nginx/listen443.conf
+COPY nginx/listen443-main.conf  /etc/nginx/listen443-main.conf
+COPY nginx/ssl-cert.conf        /etc/nginx/ssl-cert.conf
+COPY nginx/http80-default.conf  /etc/nginx/http80.d/default.conf
+RUN mkdir -p /etc/nginx/stream.d
+COPY nginx/listen443.conf nginx/listen443-main.conf nginx/http80-default.conf \
+     /usr/local/share/vps-mcp/nginx/
+
+# ── Postfix nullclient ────────────────────────────────────────────────────────
+# myhostname is set by vps-mcp-init.sh at runtime.
+RUN postconf -e \
+    "relayhost = [10.89.0.1]:25" \
+    "inet_interfaces = loopback-only" \
+    "mydestination =" \
+    "local_transport = error: local delivery disabled"
+
+# ── MCP server ────────────────────────────────────────────────────────────────
+RUN mkdir -p /opt/mcp
+# main.go is copied next to the binary so `make check` can tell which source
+# a container (or this image) is running.
+COPY --from=build /out/vps-mcp /opt/mcp/vps-mcp
+COPY mcp/main.go /opt/mcp/main.go
+
+# ── systemd units and scripts ─────────────────────────────────────────────────
+# mcp-server.service is NOT enabled here; vps-mcp-init.sh calls
+# "systemctl enable --now mcp-server" after writing /etc/vps-mcp-env.
+COPY systemd/mcp-server.service    /etc/systemd/system/mcp-server.service
+COPY systemd/vps-mcp-init.sh       /usr/local/bin/vps-mcp-init.sh
+COPY systemd/certbot-deploy.sh     /usr/local/bin/certbot-deploy.sh
+COPY systemd/vps-mcp-recv.sh       /usr/local/bin/vps-mcp-recv.sh
+COPY systemd/vps-mcp-mode.sh       /usr/local/bin/vps-mcp-mode.sh
+COPY systemd/vps-mcp-adopt.sh      /usr/local/libexec/vps-mcp-adopt.sh
+# Skeleton of /srv/app for the dev container of a create3 set.
+COPY app-skeleton/                 /usr/local/share/vps-mcp/app-skeleton/
+
+RUN chmod +x /usr/local/libexec/vps-mcp-adopt.sh \
+             /usr/local/bin/vps-mcp-init.sh \
+             /usr/local/bin/certbot-deploy.sh \
+             /usr/local/bin/vps-mcp-recv.sh \
+             /usr/local/bin/vps-mcp-mode.sh
+
+RUN systemctl enable \
+    nginx \
+    postfix \
+    certbot.timer \
+    unattended-upgrades
+
+# ── certbot deploy hook ───────────────────────────────────────────────────────
+RUN mkdir -p /etc/letsencrypt/renewal-hooks/deploy \
+    && ln -s /usr/local/bin/certbot-deploy.sh \
+             /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+
+# ── Webroot directory for certbot --webroot ───────────────────────────────────
+RUN mkdir -p /var/www/html/.well-known/acme-challenge
+
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

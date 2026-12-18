@@ -46,7 +46,7 @@ export VPS_MCP_GOAL ?= $(MAKECMDGOALS)
 # toolchain go.mod asks for (from proxy.golang.org) when the local one is older.
 export GOTOOLCHAIN ?= auto
 
-.PHONY: help image install-binaries install-services list domains mcpupdate check checkall updatehost updateall mcpstage autostage status hostcheck zonecheck
+.PHONY: help image image-debian install-binaries install-services list domains mcpupdate check checkall updatehost updateall mcpstage autostage status hostcheck zonecheck
 
 # ── help ──────────────────────────────────────────────────────────────────────
 
@@ -144,6 +144,7 @@ help:
 	@printf "      skips the host-side checks.\n\n"
 	@printf "Variables:\n"
 	@printf "  IMAGE   Container image tag (default: vps-mcp:latest)\n"
+	@printf "          vps-mcp-debian:latest: Debian 13 containers (build with make image-debian)\n"
 	@printf "  NS1     Primary NS hostname written into every zone (default ns1.<domain>;\n"
 	@printf "          set NS1=ns1.example.org in host.env to share one glue record)\n"
 
@@ -289,6 +290,12 @@ help:
 
 image:
 	podman build -t $(IMAGE) container/
+
+# Debian 13 container image (container/Containerfile.debian). Containers are
+# created from it with IMAGE=vps-mcp-debian:latest, e.g.
+#   make IMAGE=vps-mcp-debian:latest example.com__admin@example.com.done
+image-debian:
+	podman build -f container/Containerfile.debian -t vps-mcp-debian:latest container/
 
 # ── install-binaries ──────────────────────────────────────────────────────────
 
